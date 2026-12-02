@@ -65,6 +65,9 @@ schützt die App wie bei Streamlit Cloud.
 - **Schlüssel ändern:** Hetzner-Konsole → Server → **Konsole** öffnen, als `root` anmelden, dann
   `nano /opt/myluo/secrets.toml`, Wert ändern, speichern (Ctrl+O, Enter, Ctrl+X), dann
   `systemctl restart myluo`.
+- **PubMed-Schlüssel (NCBI_API_KEY) eintragen:** wie oben `nano /opt/myluo/secrets.toml`, am Ende eine
+  neue Zeile `NCBI_API_KEY = "…"` (echter Schlüssel zwischen den Anführungszeichen), speichern, dann
+  `systemctl restart myluo`.
 - **Wenn die Seite nicht erscheint:** in der Konsole `cat /var/log/myluo-install.log` und
   `systemctl status myluo` eingeben und mir einen Screenshot schicken.
 - **GitHub-Schlüssel abgelaufen:** neuen Schlüssel wie in Schritt 1 anlegen, in der Konsole

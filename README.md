@@ -40,6 +40,7 @@ Zwischenstände lassen sich in der Seitenleiste speichern und später wieder lad
    - `ANTHROPIC_API_KEY` – gemeinsamer KI-Zugang (alternativ gibt jeder Nutzer seinen Schlüssel ein)
    - `APP_PASSWORD` – optionaler Zugangscode
    - `UNPAYWALL_EMAIL` – optional
+   - `NCBI_API_KEY` – optional, kostenloser PubMed-Schlüssel: 9 statt ~3 Anfragen pro Sekunde, weniger Fehler 429
    - `PARALLEL_WORKERS` – optional, Standard 2; bei Abbrüchen wegen Rate-Limit auf `"1"` setzen
 4. Zugriff unter "Share" auf **private** stellen und Nutzer per E-Mail einladen.
 

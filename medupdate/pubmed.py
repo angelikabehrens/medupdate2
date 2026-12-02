@@ -4,6 +4,7 @@ Literaturverzeichnis aus echten Metadaten statt aus KI-Text gebaut werden kann."
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -14,14 +15,34 @@ from .http import request_with_retry
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
-# NCBI erlaubt ohne eigenen API-Schlüssel ca. 3 Anfragen pro Sekunde – gilt auch bei parallelen Threads.
+# NCBI erlaubt ohne eigenen API-Schlüssel ca. 3 Anfragen pro Sekunde, mit Schlüssel 10 – gilt auch bei
+# parallelen Threads. Der Schlüssel ist freiwillig: Secrets (Streamlit Cloud, Hetzner /opt/myluo/secrets.toml)
+# oder Umgebungsvariable NCBI_API_KEY. Er steht nie im Repository.
 _rate_lock = threading.Lock()
 _last_call = [0.0]
+_INTERVAL_WITHOUT_KEY = 0.4   # ~2,5 Anfragen/s
+_INTERVAL_WITH_KEY = 0.11     # ~9 Anfragen/s (Grenze 10/s, etwas Sicherheitsabstand)
+_key_cache: list = []
+
+
+def api_key() -> str:
+    """NCBI-API-Schlüssel aus Umgebungsvariable oder Secrets; leer, wenn keiner hinterlegt ist."""
+    if not _key_cache:
+        key = os.environ.get("NCBI_API_KEY", "").strip()
+        if not key:
+            try:
+                from .config import secret
+                key = secret("NCBI_API_KEY").strip()
+            except Exception:
+                key = ""
+        _key_cache.append(key)
+    return _key_cache[0]
 
 
 def _throttle() -> None:
+    interval = _INTERVAL_WITH_KEY if api_key() else _INTERVAL_WITHOUT_KEY
     with _rate_lock:
-        wait = 0.4 - (time.time() - _last_call[0])
+        wait = interval - (time.time() - _last_call[0])
         if wait > 0:
             time.sleep(wait)
         _last_call[0] = time.time()
@@ -31,6 +52,9 @@ def _params(email: str, **extra) -> dict:
     p = {"db": "pubmed", "tool": "medupdate2", **extra}
     if email:
         p["email"] = email
+    key = api_key()
+    if key:
+        p["api_key"] = key
     return p
 
 
@@ -44,8 +68,10 @@ def date_filter(von: date, bis: date) -> str:
 def search(query: str, retmax: int, email: str = "") -> tuple[list[str], int]:
     """Gibt (PMIDs in PubMed-Relevanzreihenfolge, Gesamtzahl der Treffer) zurück."""
     _throttle()
-    r = request_with_retry("GET", f"{EUTILS}/esearch.fcgi",
-                           params=_params(email, term=query, retmax=retmax, retmode="xml", sort="relevance"),
+    # POST statt GET: Schlüssel und Suchtext stehen im Anfragekörper, nicht in der Adresse
+    # (so taucht der Schlüssel auch in Fehlermeldungen nie auf; lange Suchanfragen werden nicht abgeschnitten)
+    r = request_with_retry("POST", f"{EUTILS}/esearch.fcgi",
+                           data=_params(email, term=query, retmax=retmax, retmode="xml", sort="relevance"),
                            timeout=30)
     root = ET.fromstring(r.text)
     count_el = root.find("Count")
