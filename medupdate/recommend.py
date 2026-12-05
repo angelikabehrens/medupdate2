@@ -138,7 +138,7 @@ def analyze_chapter(llm: LLM, chapter: str, topics: list[dict]) -> dict:
     PubMed-Anker für alle Suchen, je Thema der englische Titel, ob es überhaupt suchbar ist, und ein
     optionaler Aspekt (z.B. Chirurgie), der nur bei passenden Themen dazukommt."""
     block = "\n".join(f"{t['id']}: {t.get('number', '')} {topic_path(t)}".strip() for t in topics)
-    data = llm.json(P.chapter_frame_prompt(chapter, block), FRAME_SCHEMA, model=MODEL_MAIN, max_tokens=12000)
+    data = llm.json(P.chapter_frame_prompt(chapter, block), FRAME_SCHEMA, model=MODEL_MAIN, max_tokens=32000)
     known = {t["id"] for t in topics}
     data["topics"] = {x["id"]: x for x in data.get("topics", []) if x.get("id") in known}
     return data
@@ -232,7 +232,7 @@ def section_queries(llm: LLM, chapter: str, frame: dict, sections: list[dict]) -
     block = "\n".join(f"{s['number']}: {s['title']}\n" + "\n".join(f"  - {p}" for p in s["topics"])
                       for s in sections)
     data = llm.json(P.section_query_prompt(chapter, frame.get("anchor_query", ""), block), SECTION_SCHEMA,
-                    model=MODEL_MAIN, max_tokens=8000)
+                    model=MODEL_MAIN, max_tokens=16000)
     known = {s["number"] for s in sections}
     return {x["number"]: (x.get("query") or "").strip() for x in data.get("sections", []) if x.get("number") in known}
 

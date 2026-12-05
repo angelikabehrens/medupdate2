@@ -36,7 +36,7 @@ RULES_SCHEMA = obj({
 
 
 def parse_toc(llm: LLM, toc_text: str) -> dict:
-    data = llm.json(P.toc_prompt(toc_text[:40000]), TOC_SCHEMA, max_tokens=8000)
+    data = llm.json(P.toc_prompt(toc_text[:40000]), TOC_SCHEMA, max_tokens=32000)
     for i, t in enumerate(data.get("topics", []), start=1):
         t["id"] = f"T{i}"
         if not (t.get("section_number") or t.get("section_title")):

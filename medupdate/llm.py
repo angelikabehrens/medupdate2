@@ -117,6 +117,10 @@ class Job:
     est_usd: float = 0.0  # geschätzte Kosten im Sammelauftrag (für das Kostenlimit vor dem Einreichen)
 
 
+# Obergrenze für das automatische Vergrößern des Ausgabelimits bei strukturierten (JSON-)Antworten.
+JSON_MAX_TOKENS_CAP = 64000
+
+
 class TruncatedResponseError(RuntimeError):
     """Die KI-Antwort wurde wegen des Token-Limits mitten im Text abgebrochen."""
 
@@ -491,12 +495,22 @@ class LLM:
         """Antwort als JSON-Objekt, das garantiert dem Schema entspricht (alle Objekte im Schema
         brauchen additionalProperties: false und eine required-Liste)."""
         messages = [{"role": "user", "content": prompt}]
-        text, stop = self._run(model=model, messages=messages, max_tokens=max_tokens, effort=effort,
-                               tools=None, output_format={"type": "json_schema", "schema": schema},
-                               system=system, step=step or caller_step())
-        if stop == "max_tokens":
-            raise TruncatedResponseError("Die strukturierte KI-Antwort wurde wegen des Längenlimits abgeschnitten.")
-        return json.loads(text)
+        step = step or caller_step()
+        while True:
+            text, stop = self._run(model=model, messages=messages, max_tokens=max_tokens, effort=effort,
+                                   tools=None, output_format={"type": "json_schema", "schema": schema},
+                                   system=system, step=step)
+            if stop != "max_tokens":
+                return json.loads(text)
+            # Angelika 2026-12-05 („Abbruch: Schritt 1 läuft: TruncatedResponseError“): Die Antwort war länger
+            # als das Ausgabelimit (z. B. sehr langes Inhaltsverzeichnis). Statt abzubrechen einmal bzw. bis zur
+            # Obergrenze mit größerem Limit wiederholen. Bezahlt werden nur tatsächlich erzeugte Tokens.
+            if max_tokens >= JSON_MAX_TOKENS_CAP:
+                raise TruncatedResponseError(
+                    f"Die strukturierte KI-Antwort wurde wegen des Längenlimits abgeschnitten (Arbeitsschritt: {step}, "
+                    f"auch mit {max_tokens} Tokens).")
+            max_tokens = min(max(max_tokens * 2, 16000), JSON_MAX_TOKENS_CAP)
+            self.on_wait(f"KI-Antwort zu lang ({step}) – wiederhole mit größerem Längenlimit ({max_tokens} Tokens)")
 
     # ---------- Aufträge als Daten: sofort oder als Sammelauftrag ----------
 

@@ -837,7 +837,7 @@ def run_oe_list(llm: LLM, proj: dict, text: str, name: str, log) -> None:
     werden Empfehlung und Längenplan neu berechnet. Kosten: ein kurzer Aufruf zum Auslesen, einer zur
     Zuordnung und die Bewertung der neuen Arbeiten (etwa 1–2 Cent je Arbeit)."""
     log("Publikationsliste wird ausgelesen…")
-    data = llm.json(P.oe_list_prompt(text[:60000]), OE_SCHEMA, model=MODEL_FAST, max_tokens=16000, effort="low")
+    data = llm.json(P.oe_list_prompt(text[:60000]), OE_SCHEMA, model=MODEL_FAST, max_tokens=32000, effort="low")
     entries = [e for e in data.get("entries", []) if (e.get("title") or e.get("doi") or e.get("pmid"))][:OE_MAX]
     log(f"{len(entries)} Einträge erkannt; Suche in PubMed…")
     items: dict[str, dict] = {}
