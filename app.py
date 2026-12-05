@@ -17,7 +17,7 @@ from datetime import date
 
 import streamlit as st
 
-from medupdate import appraisal as A, pipeline, prior, recommend, selection_sheet, toc_merge
+from medupdate import appraisal as A, cost_statement, pipeline, prior, recommend, selection_sheet, toc_merge
 from medupdate.config import APP_VERSION, secret
 from medupdate.files import extract_text
 from medupdate.llm import LLM
@@ -30,6 +30,12 @@ LEAN_TEST_BUDGET_USD = 12.0
 # zusammen etwa ein Drittel weniger (Schätzung nach der Kostenprüfung vom 13.11.2026, noch nicht gemessen)
 STEP1_BATCH_FACTOR = 0.67
 RANK_USD = 0.012  # Bewertung eines Suchtreffers im direkten Aufruf (gemessen 11/2026: 0,008–0,017 USD)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _ecb_rate():
+    """EZB-Referenzkurs als (EUR je USD, Datum) für den Kostennachweis; None ohne Netz."""
+    return cost_statement.ecb_eur_per_usd()
 
 
 def usd(value: float) -> str:
@@ -105,6 +111,48 @@ with st.sidebar:
                         for _x in reversed(_co["runs"])))
                 st.caption("Listenpreise von Anthropic, von der App mitgezählt; maßgeblich ist die Abrechnung "
                            "in der Anthropic-Konsole.")
+    with st.expander("🧾 Kostennachweis für die Rechnung"):
+        st.caption("Word-Datei mit den KI-Kosten je Kapitel und Leistung (Literatursuche, Kritische Würdigung, "
+                   "Manuskripterstellung), mit Datum, USD und EUR. Enthält das aktuelle Projekt und auf Wunsch "
+                   "weitere Kapitel aus ihren Zwischenständen.")
+        _cs_files = st.file_uploader("Weitere Kapitel (Zwischenstände, optional)", type=["gz", "json"],
+                                     accept_multiple_files=True, key="cs_files")
+        _cs_period = st.checkbox("Nur einen Zeitraum (z.B. Rechnungsmonat)", key="cs_period")
+        _cs_start = _cs_end = None
+        if _cs_period:
+            _t = date.today()
+            _cs_start = st.date_input("Von", value=_t.replace(day=1), format="DD.MM.YYYY", key="cs_start")
+            _cs_end = st.date_input("Bis", value=_t, format="DD.MM.YYYY", key="cs_end")
+        _ecb = _ecb_rate()
+        _cs_rate = st.number_input("Wechselkurs: 1 USD = … EUR", min_value=0.1, max_value=5.0, step=0.0001,
+                                   format="%.4f", value=_ecb[0] if _ecb else cost_statement.DEFAULT_EUR_PER_USD,
+                                   key="cs_rate",
+                                   help="Vorgabe: Referenzkurs der Europäischen Zentralbank vom angegebenen Tag. "
+                                        "Für die Rechnung ggf. den Kurs des Rechnungsdatums eintragen.")
+        if _ecb:
+            st.caption(f"EZB-Referenzkurs vom {_ecb[1][8:10]}.{_ecb[1][5:7]}.{_ecb[1][:4]}")
+        _cs_ref = st.text_input("Bezug, z.B. Anthropic-Rechnungsnummer (optional)", key="cs_ref")
+        if st.button("🧾 Kostennachweis erstellen", key="cs_make"):
+            _cs_projects = [proj] if proj.get("cost_usd") else []
+            for _f in _cs_files or []:
+                try:
+                    _p = pipeline.import_project(_f.getvalue())
+                except Exception as _ex:  # noqa: BLE001
+                    st.warning(f"{_f.name} ließ sich nicht lesen ({type(_ex).__name__}).")
+                    continue
+                if _p.get("id") != proj.get("id") or not _cs_projects:
+                    _cs_projects.append(_p)
+            if not _cs_projects:
+                st.warning("Noch keine KI-Kosten: bitte einen Zwischenstand laden oder oben hinzufügen.")
+            else:
+                _rn = (f"EZB-Referenzkurs vom {_ecb[1][8:10]}.{_ecb[1][5:7]}.{_ecb[1][:4]}"
+                       if _ecb and abs(_cs_rate - _ecb[0]) < 1e-6 else "")
+                st.session_state["_cs_doc"] = (
+                    cost_statement.cost_statement_docx(_cs_projects, _cs_rate, _cs_start, _cs_end, _cs_ref, _rn),
+                    cost_statement.file_name(_cs_projects, _cs_start, _cs_end))
+        if st.session_state.get("_cs_doc"):
+            st.download_button("⬇️ Kostennachweis herunterladen", data=st.session_state["_cs_doc"][0],
+                               file_name=st.session_state["_cs_doc"][1], mime=DOCX_MIME, key="cs_dl")
     st.divider()
     st.header("💾 Zwischenstand")
     st.caption("Die App speichert nichts auf dem Server. Den Zwischenstand hier herunterladen und später "

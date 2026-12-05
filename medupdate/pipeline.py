@@ -2724,7 +2724,7 @@ def _pipeline_findings(proj: dict, ready: list) -> list[dict]:
 # Jeder KI-Aufruf wird unter seinem Arbeitsschritt im Projekt mitgeschrieben (llm.LLM.bind → proj["cost_log"]),
 # auch wenn ein Lauf abbricht. proj["cost_runs"] hält zusätzlich die letzten Läufe fest.
 
-COST_RUNS_MAX = 40
+COST_RUNS_MAX = 400  # 2026-12-05: alle Läufe eines Kapitels für den Kostennachweis (war 40)
 
 
 def note_run(proj: dict, label: str, llm) -> None:
