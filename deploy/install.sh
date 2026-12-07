@@ -30,28 +30,12 @@ chown -R myluo:myluo $APP $BASE/venv
 chown myluo:myluo $BASE/secrets.toml && chmod 600 $BASE/secrets.toml
 chown root:root $BASE/github.env && chmod 600 $BASE/github.env
 
-# Adresse mit HTTPS-Zertifikat: <IP mit Bindestrichen>.sslip.io zeigt auf diesen Server
-IP=$(curl -fsS http://169.254.169.254/hetzner/v1/metadata/public-ipv4 || hostname -I | awk '{print $1}')
-HOST="${IP//./-}.sslip.io"
 # Auswahllisten für Autoren (per Link, auch auf dem Handy): die App legt sie in $BASE/listen ab,
 # Caddy liefert sie unter /liste/<Zufallsname>.html aus (kein Verzeichnis-Index, nicht für Suchmaschinen)
 mkdir -p $BASE/listen && chown myluo:myluo $BASE/listen && chmod 755 $BASE/listen
 chmod 755 $BASE
-cat > /etc/caddy/Caddyfile <<CADDY
-$HOST {
-	encode gzip
-	handle_path /liste/* {
-		root * $BASE/listen
-		header Cache-Control "no-store"
-		header X-Robots-Tag "noindex, nofollow"
-		file_server
-	}
-	handle {
-		reverse_proxy 127.0.0.1:8501
-	}
-}
-CADDY
-echo "https://$HOST" > $BASE/ADRESSE.txt
+# Webserver: <IP mit Bindestrichen>.sslip.io (App + Listen) und ggf. eigene Listen-Adresse (deploy/LISTEN_HOST)
+bash $APP/deploy/caddy.sh
 
 cat > /etc/systemd/system/myluo.service <<UNIT
 [Unit]
@@ -101,6 +85,6 @@ ufw --force enable >/dev/null
 
 systemctl daemon-reload
 systemctl enable --now myluo.service myluo-update.timer
-systemctl restart caddy
+systemctl enable caddy >/dev/null 2>&1 || true
 cp $APP/deploy/VERSION $BASE/.deploy_version 2>/dev/null || true
 echo "MyLuo Pro läuft unter $(cat $BASE/ADRESSE.txt)"

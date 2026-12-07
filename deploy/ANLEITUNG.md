@@ -79,6 +79,14 @@ In der App auf dem Hetzner-Server gibt es in Schritt 1 den Knopf **„Link für 
 per Mail an die Autoren schicken; er öffnet sich auf Handy, Tablet und Computer im Browser. Nach Änderungen
 „Link aktualisieren“ drücken, der Link bleibt gleich. „Link löschen“ entfernt die Liste vom Server.
 
+**Eigene Listen-Adresse (liste.myluo.io):** Klinik-Webfilter sperren sslip.io-Adressen oft. Deshalb liefert
+der Server die Listen zusätzlich unter der eigenen Adresse aus, die in `deploy/LISTEN_HOST` steht. Dafür
+braucht die Domain einen DNS-Eintrag: Typ **A**, Name **liste**, Wert = IPv4-Adresse des Servers (kein
+AAAA-Eintrag). Sobald er stimmt, schaltet der Server die Adresse beim nächsten Update (nachts oder nach
+einem Neustart) selbst frei. Danach in der App „Link aktualisieren“ drücken: Der Link zeigt dann auf
+liste.myluo.io, der Zufallsname bleibt gleich und alte sslip.io-Links funktionieren weiter. Unter der
+eigenen Adresse gibt es nur die Listen, nicht die App.
+
 ---
 
 ## B. Notfall-Start auf dem Mac (kostenlos)

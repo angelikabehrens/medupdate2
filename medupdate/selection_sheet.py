@@ -149,6 +149,20 @@ def sheet_filename(proj: dict, ext: str = "html") -> str:
 # dauerhaften Speicher, dort gibt es den Link nicht.
 _LIST_DIR = Path(os.environ.get("MYLUO_LIST_DIR", "/opt/myluo/listen"))
 _ADDRESS_FILE = Path(os.environ.get("MYLUO_ADDRESS_FILE", "/opt/myluo/ADRESSE.txt"))
+# Eigene Listen-Adresse (z. B. https://liste.myluo.io), von deploy/caddy.sh angelegt, sobald ihr DNS-Eintrag
+# stimmt. Klinik-Webfilter sperren sslip.io-Adressen oft; die eigene Domain wird eher freigegeben.
+_LIST_ADDRESS_FILE = Path(os.environ.get("MYLUO_LIST_ADDRESS_FILE", "/opt/myluo/ADRESSE_LISTEN.txt"))
+
+
+def _list_base_url() -> str:
+    for f in (_LIST_ADDRESS_FILE, _ADDRESS_FILE):
+        try:
+            url = f.read_text().strip().rstrip("/")
+        except OSError:
+            continue
+        if url.startswith("https://"):
+            return url
+    return _ADDRESS_FILE.read_text().strip().rstrip("/")
 
 
 def link_available() -> bool:
@@ -165,7 +179,7 @@ def publish_sheet(proj: dict) -> str:
     tmp.write_bytes(build_sheet(proj))
     tmp.chmod(0o644)
     tmp.replace(path)
-    url = f"{_ADDRESS_FILE.read_text().strip().rstrip('/')}/liste/{token}.html"
+    url = f"{_list_base_url()}/liste/{token}.html"
     proj["sheet_link"] = {"token": token, "url": url, "updated": datetime.now().strftime("%d.%m.%Y %H:%M")}
     return url
 

@@ -19,6 +19,7 @@ deploy_check() {
 }
 if [ "$OLD" = "$NEW" ]; then
   deploy_check
+  bash $APP/deploy/caddy.sh  # eigene Listen-Adresse aktivieren, sobald ihr DNS-Eintrag stimmt
   exit 0
 fi
 git -c safe.directory=$APP reset -q --hard "$NEW"
@@ -30,5 +31,6 @@ fi
 install -m 755 $APP/deploy/update.sh $BASE/update.sh
 chown -R myluo:myluo $APP $BASE/venv
 deploy_check
+bash $APP/deploy/caddy.sh
 systemctl restart myluo.service
 echo "Aktualisiert auf $(git -c safe.directory=$APP log --oneline -1)"
