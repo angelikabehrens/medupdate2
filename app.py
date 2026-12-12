@@ -73,6 +73,8 @@ def _jobs() -> dict:
 
 if "proj" not in st.session_state:
     st.session_state["proj"] = pipeline.new_project()
+if not isinstance(st.session_state["proj"].get("topics", {}), dict):  # falsche Datei geladen: sauber neu beginnen
+    st.session_state["proj"] = pipeline.new_project()
 proj = st.session_state["proj"]
 proj.setdefault("id", uuid.uuid4().hex[:12])
 _running = _jobs().get(proj["id"], {}).get("state") == "running"
@@ -174,8 +176,11 @@ with st.sidebar:
                            mime="application/gzip", on_click=lambda: st.session_state.pop("_export", None))
     _load = st.file_uploader("Zwischenstand laden", type=["gz", "json"], key="load_state")
     if _load is not None and not _running and st.button("Laden"):
-        st.session_state["proj"] = pipeline.import_project(_load.read())
-        st.rerun()
+        try:
+            st.session_state["proj"] = pipeline.import_project(_load.read())
+            st.rerun()
+        except ValueError as ex:
+            st.error(str(ex))
     if not _running and st.button("🗑️ Neues Projekt beginnen"):
         st.session_state["proj"] = pipeline.new_project()
         st.rerun()
@@ -916,8 +921,8 @@ if any("recommended" in t for t in proj["topics"].values()):
 
     # 2·0. Bearbeitete Auswahlliste der Autoren übernehmen
     with st.form("step2_package"):
-        pkg_file = st.file_uploader("Bearbeitete Auswahlliste der Autoren (ZIP-Paket aus „Auswahl speichern“)",
-                                    type=["zip"])
+        pkg_file = st.file_uploader("Bearbeitete Auswahlliste der Autoren (ZIP-Paket aus „Auswahl speichern“ "
+                                    "oder die Datei „auswahl.json“ daraus)", type=["zip", "json"])
         st.caption("Übernimmt Auswahl, Reihenfolge, Unterkapitel, PDFs und Leitlinien der Autoren und prüft danach "
                    "die Themenzuordnung. Die Festlegungen der Autoren ändert die KI nicht. Kosten ca. 0,2–1 USD.")
         go_pkg = st.form_submit_button("📥 Auswahl der Autoren übernehmen und prüfen", type="primary")
@@ -944,6 +949,11 @@ if any("recommended" in t for t in proj["topics"].values()):
                    f"{r['selected']} Publikationen angehakt, davon {r['moved']} in ein anderes Unterkapitel "
                    f"verschoben, {r['pdfs']} PDFs, {r['extra']} zusätzliche Publikationen, {r['guidelines']} "
                    "Leitlinien.")
+        if r.get("missing_files"):
+            st.warning(f"Die hochgeladene Datei enthielt nur die Auswahl, ohne die {r['missing_files']} angehängten "
+                       "PDF-Dateien des Autors. Bitte die PDFs vom Autor anfordern und unten unter „Weitere "
+                       "Publikationen“ bzw. „Leitlinien“ hochladen, oder das vollständige ZIP-Paket hier erneut "
+                       "hochladen.")
         if r["pdf_warn"]:
             st.warning("Diese PDFs passen evtl. nicht zur Publikation, bitte prüfen: " + "; ".join(r["pdf_warn"][:10]))
 

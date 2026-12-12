@@ -191,7 +191,18 @@ def unpublish_sheet(proj: dict) -> None:
 
 
 def read_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
-    """Liest das von der Auswahlliste gespeicherte ZIP-Paket: (auswahl.json, {Pfad im ZIP: Bytes})."""
+    """Liest das von der Auswahlliste gespeicherte ZIP-Paket: (auswahl.json, {Pfad im ZIP: Bytes}).
+    Nimmt auch die ausgepackte, ggf. umbenannte „auswahl.json“ allein an (z. B. wenn Safari das ZIP automatisch
+    entpackt hat); dann fehlen PDFs und Leitlinien, die Auswahl selbst wird aber übernommen."""
+    head = data.lstrip(b"\xef\xbb\xbf \t\r\n")[:1]
+    if head == b"{":
+        try:
+            meta = json.loads(data.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as ex:
+            raise ValueError("Die Datei ist keine lesbare Auswahl-Datei der Auswahlliste.") from ex
+        if not isinstance(meta, dict) or meta.get("format") != FORMAT:
+            raise ValueError("Die Datei stammt nicht aus der Auswahlliste von MyLuo Pro.")
+        return meta, {}
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as ex:

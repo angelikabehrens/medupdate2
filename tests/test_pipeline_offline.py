@@ -594,8 +594,19 @@ def test_selection_package(monkeypatch_pubmed=True):
         z.writestr("dateien/001_a.pdf", pdf("doi 10.1000/xyz123 Endoscopic submucosal dissection Meier"))
         z.writestr("dateien/002_x.pdf", pdf("An additional study on eosinophilic esophagitis"))
         z.writestr("leitlinien/003_g.pdf", pdf("S3 Leitlinie Kolorektales Karzinom"))
+    # Ausgepackte, umbenannte auswahl.json allein: Auswahl wird übernommen, fehlende Dateien gemeldet
+    import copy
+    p2 = copy.deepcopy(proj)
+    r2 = pipeline.apply_selection_package(p2, ("\ufeff" + json.dumps(meta)).encode("utf-8"))["report"]
+    assert (r2["selected"], r2["pdfs"], r2["extra"], r2["guidelines"], r2["missing_files"]) == (3, 0, 0, 0, 3), r2
+    try:
+        pipeline.import_project(json.dumps(meta).encode())
+        raise AssertionError("Auswahl-Datei darf nicht als Zwischenstand geladen werden")
+    except ValueError as ex:
+        assert "Schritt 2" in str(ex)
     res = pipeline.apply_selection_package(proj, buf.getvalue())
     r = res["report"]
+    assert r["missing_files"] == 0
     assert (r["selected"], r["moved"], r["pdfs"], r["extra"], r["guidelines"]) == (3, 1, 1, 1, 1), r
     assert pipeline._pub_list(proj) == [("4", "T1"), ("1", "T1"), ("3", "T2")], "Reihenfolge der Autoren"
     assert proj["pubs"]["1"]["upload_checked"] == "passt" and proj["guideline_uploads"]["g.pdf"]["topic_id"] == "T2"

@@ -1840,7 +1840,10 @@ def apply_selection_package(proj: dict, data: bytes) -> dict:
         d.pop("limit_dropped", None)
     report = {"selected": 0, "moved": 0, "pdfs": 0, "pdf_warn": [], "extra": 0, "guidelines": 0, "ignored": [],
               "other_project": bool(meta.get("project_id") and meta.get("project_id") != proj.get("id")),
-              "edited_by": meta.get("edited_by", "")}
+              "edited_by": meta.get("edited_by", ""),
+              "missing_files": sum(1 for t in meta.get("topics", []) for it in t.get("items", [])
+                                   if it.get("file") and it["file"] not in files)
+              + sum(1 for g in meta.get("guidelines", []) if g.get("file") and g["file"] not in files)}
     home = {}
     for tid, t in proj["topics"].items():
         for p in list(t.get("recommended", [])) + list(t.get("reserve", [])):
@@ -3444,7 +3447,16 @@ def import_project(data: bytes) -> dict:
     """Lädt einen Zwischenstand (komprimiert .json.gz oder ältere unkomprimierte .json)."""
     if data[:2] == b"\x1f\x8b":
         data = gzip.decompress(data)
-    proj = json.loads(data.decode("utf-8"), object_hook=_dec)
+    try:
+        proj = json.loads(data.decode("utf-8-sig"), object_hook=_dec)
+    except (UnicodeDecodeError, json.JSONDecodeError) as ex:
+        raise ValueError("Die Datei ist kein Zwischenstand von MyLuo Pro.") from ex
+    if isinstance(proj, dict) and proj.get("format") == "myluo-auswahl":
+        raise ValueError("Diese Datei ist die Auswahl eines Autors aus der Auswahlliste, kein Zwischenstand. Bitte "
+                         "zuerst den Zwischenstand dieses Kapitels laden und die Datei dann in Schritt 2 unter "
+                         "„Bearbeitete Auswahlliste der Autoren“ hochladen.")
+    if not isinstance(proj, dict) or not isinstance(proj.get("topics", {}), dict):
+        raise ValueError("Die Datei ist kein Zwischenstand von MyLuo Pro.")
     for d in (proj.get("pubs") or {}).values():  # ältere Zwischenstände: große Binärdaten verwerfen
         d.pop("images", None)
     if not proj.get("id"):
