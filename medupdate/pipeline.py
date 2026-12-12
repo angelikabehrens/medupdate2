@@ -1559,11 +1559,240 @@ def attach_direct_upload(proj: dict, p: str, name: str, data: bytes, force: bool
 VARIA = "VARIA"
 
 
-def topic_order(proj: dict) -> list[str]:
+def topic_order(proj: dict, topics: dict | None = None) -> list[str]:
     """Themen in Manuskript-Reihenfolge: wie im (kumulativen) Inhaltsverzeichnis, danach „Neue Themen“
-    (Sicherheitsnetz) und ganz am Ende „Varia“ (Entscheidung der Autorin 2026-11-13)."""
-    tail = [t for t in (SAFETY, VARIA) if t in proj["topics"]]
-    return [t for t in proj["topics"] if t not in tail] + tail
+    (Sicherheitsnetz) und ganz am Ende „Varia“ (Entscheidung der Autorin 2026-11-13). Die Varia-Felder der
+    Auswahlliste (je Abschnitt bzw. Unterabschnitt, 2026-12-12) stehen am Ende ihrer Gliederungsebene.
+    topics: andere Themenliste (z.B. mit den noch leeren Varia-Feldern für die Auswahlliste)."""
+    topics = proj["topics"] if topics is None else topics
+    tail = [t for t in (SAFETY, VARIA) if t in topics]
+    local = [t for t, x in topics.items() if x.get("varia_parent") and t not in tail]
+    order = [t for t in topics if t not in tail and t not in local]
+    # zuerst die Unterabschnitts-Felder, dann die Abschnitts-Felder (diese stehen hinter allen Unterabschnitten),
+    # dann neue Themen der obersten Ebene; je Ebene die Themen mit Überschrift vor dem Feld „Varia“ selbst
+    def rank(v):
+        sec, sub = topics[v]["varia_parent"]
+        return (2 if sec == "*" else 0 if sub else 1, 0 if topics[v].get("varia_heading") else 1)
+
+    for vid in sorted(local, key=rank):
+        sec, sub = topics[vid]["varia_parent"]
+        if sec == "*":
+            order.append(vid)
+            continue
+        last = None
+        for i, tid in enumerate(order):
+            k = _group_keys(topics[tid])
+            if k[0] == sec and (not sub or k[1] == sub):
+                last = i
+        if last is None:
+            order.append(vid)
+        else:
+            order.insert(last + 1, vid)
+    return order + tail
+
+
+def _group_keys(t: dict) -> tuple[str, str]:
+    """(Abschnitt, Unterabschnitt) eines Themas, wie outline() gruppiert."""
+    return ((t.get("section_number") or t.get("section_title") or "").strip(),
+            (t.get("subsection_number") or t.get("subsection_title") or "").strip())
+
+
+def _next_number(nums: list[str]) -> str:
+    """Nächste Gliederungsnummer nach der letzten vorhandenen („8.1.4“ → „8.1.5“), sonst leer."""
+    for n in reversed(nums):
+        m = re.match(r"^(.*?)(\d+)\.?$", (n or "").strip())
+        if m:
+            return f"{m.group(1)}{int(m.group(2)) + 1}"
+    return ""
+
+
+def _section_level_numbers(ts: list[dict]) -> list[str]:
+    """Nummern der Einträge direkt unter einem Abschnitt: Themen bzw. (bei tieferer Gliederung) Unterabschnitte."""
+    return [(t.get("subsection_number") or "") if _group_keys(t)[1] else (t.get("number") or "") for t in ts]
+
+
+def _same_title(a: str, b: str) -> bool:
+    return re.sub(r"[^0-9a-zäöüß]+", "", (a or "").lower()) == re.sub(r"[^0-9a-zäöüß]+", "", (b or "").lower())
+
+
+def varia_slots(proj: dict) -> dict[str, dict]:
+    """Die Varia-Felder der Auswahlliste (Wunsch der Autorin nach dem medupdate-Pilot, 2026-12-12): eines am
+    Ende jedes Abschnitts mit Unterthemen (8.1.1 … 8.1.4 → 8.1.5 Varia), eines am Ende jedes Unterabschnitts
+    (8.2.7.1 … → 8.2.7.x Varia) und eines am Kapitelende (VARIA). Dort laden die Autoren Publikationen zu
+    zusätzlichen Themen hoch, ohne Literatursuche. Rückgabe {topic_id: Themen-Eintrag} aller Felder; vorhandene
+    Projekt-Themen (nach einem Import) werden mit ihrem Stand zurückgegeben. Unbenutzte Felder entfallen im
+    Manuskript von selbst (keine Publikation → keine Überschrift)."""
+    regular = [(tid, t) for tid, t in proj["topics"].items() if t.get("enabled", True) and not t.get("varia")
+               and not t.get("safety") and tid not in (SAFETY, VARIA)]
+    secs: dict[str, list[dict]] = {}
+    subs: dict[tuple[str, str], list[dict]] = {}
+    for _, t in regular:
+        sec, sub = _group_keys(t)
+        secs.setdefault(sec, []).append(t)
+        if sub:
+            subs.setdefault((sec, sub), []).append(t)
+    out = {}
+
+    def add(vid, sec, sub, ts, number):
+        base = ts[0]
+        out[vid] = proj["topics"].get(vid) or {
+            "id": vid, "title": "Varia", "number": number, "english_search_focus": "",
+            "section_number": base.get("section_number", ""), "section_title": base.get("section_title", ""),
+            "subsection_number": base.get("subsection_number", "") if sub else "",
+            "subsection_title": base.get("subsection_title", "") if sub else "",
+            "varia": True, "varia_parent": [sec, sub], "enabled": True, "recommended": [], "reserve": [],
+            "ranking": {}, "guidelines": [], "window": ["", ""], "n_candidates": 0}
+
+    for (sec, sub), ts in subs.items():
+        if len(ts) > 1 or not _same_title(ts[0]["title"], ts[0].get("subsection_title", "")):
+            add(f"VARIA@{sec}@{sub}", sec, sub, ts, _next_number([t.get("number", "") for t in ts]))
+    for sec, ts in secs.items():
+        if sec and (len(ts) > 1 or not _same_title(ts[0]["title"], ts[0].get("section_title", ""))):
+            # Nummer nach dem letzten Thema bzw. Unterabschnitt direkt unter dem Abschnitt
+            add(f"VARIA@{sec}@", sec, "", ts, _next_number(_section_level_numbers(ts)))
+    out[VARIA] = proj["topics"].get(VARIA) or {
+        "id": VARIA, "title": "Varia", "number": "", "english_search_focus": "", "section_number": "Varia",
+        "section_title": "Varia", "enabled": True, "varia": True, "recommended": [], "reserve": [], "ranking": {},
+        "guidelines": [], "window": ["", ""], "n_candidates": 0}
+    if VARIA not in proj["topics"]:
+        sec_nums = [t.get("section_number", "") for _, t in regular]
+        out[VARIA]["number"] = _next_number([n for n in sec_nums if n])
+    return out
+
+
+def ensure_slot(proj: dict, tid: str) -> bool:
+    """Legt ein Varia-Feld der Auswahlliste als Projekt-Thema an (beim Import der Auswahl). False: unbekannt."""
+    if tid in proj["topics"]:
+        return True
+    slot = varia_slots(proj).get(tid)
+    if not slot:
+        return False
+    proj["topics"][tid] = slot
+    return True
+
+
+def varia_heading_topic(proj: dict, slot: str, heading: str) -> str:
+    """Thema für eine Überschrift, die die Autoren einer Publikation im Varia-Feld gegeben haben (Entscheidung der
+    Autorin 2026-12-12: Überschrift je Publikation; gleiche Überschrift = ein gemeinsames Thema). Es steht am Ende
+    der Ebene des Felds (vor „Varia“); beim Kapitel-Feld wird es ein neuer Hauptabschnitt. Die Überschrift gilt
+    wörtlich. Rückgabe: topic_id (vorhandenes Thema gleicher Überschrift wird wiederverwendet)."""
+    heading = " ".join((heading or "").split())[:200]
+    for tid, t in proj["topics"].items():
+        if t.get("varia_of") == slot and _same_title(t["title"], heading):
+            return tid
+    base = proj["topics"][slot]
+    k = 1
+    while f"{slot}#{k}" in proj["topics"]:
+        k += 1
+    tid = f"{slot}#{k}"
+    t = {**{x: base.get(x, "") for x in ("section_number", "section_title", "subsection_number", "subsection_title")},
+         "id": tid, "title": heading, "number": "", "english_search_focus": "", "varia": True, "varia_of": slot,
+         "varia_heading": heading, "varia_parent": list(base.get("varia_parent") or ["*", ""]), "enabled": True,
+         "recommended": [], "reserve": [], "ranking": {}, "guidelines": [], "window": ["", ""], "n_candidates": 0}
+    if slot == VARIA:  # neues Thema auf der obersten Ebene: eigener Abschnitt mit der Überschrift
+        t.update({"section_number": "", "section_title": heading, "subsection_number": "", "subsection_title": ""})
+    proj["topics"][tid] = t
+    return tid
+
+
+def add_new_topic(proj: dict, title: str, parent: str, manual_query: str = "") -> str:
+    """Nachträglich gewünschtes Thema (die Autoren bestehen auf einer Literatursuche, 2026-12-12). parent ist
+    der Schlüssel eines Abschnitts („sec“) oder Unterabschnitts („sec@sub“) aus new_topic_parents. Das Thema
+    wird am Ende dieser Gliederungsebene eingefügt (vor dem Varia-Feld) und danach mit run_new_topic gesucht."""
+    title = " ".join((title or "").split())
+    if not title:
+        raise ValueError("Bitte eine Überschrift angeben.")
+    sec, _, sub = parent.partition("@")
+    sibs = [(tid, t) for tid, t in proj["topics"].items() if not t.get("varia") and not t.get("safety")
+            and tid not in (SAFETY, VARIA) and _group_keys(t)[0] == sec and (not sub or _group_keys(t)[1] == sub)]
+    k = 1
+    while f"N{k}" in proj["topics"]:
+        k += 1
+    tid = f"N{k}"
+    base = sibs[-1][1] if sibs else {}
+    number = _next_number([t.get("number", "") for _, t in sibs] if sub
+                          else _section_level_numbers([t for _, t in sibs]))
+    t = {"id": tid, "title": title, "number": number, "english_search_focus": "",
+         "section_number": base.get("section_number", sec), "section_title": base.get("section_title", sec),
+         "subsection_number": base.get("subsection_number", "") if sub else "",
+         "subsection_title": base.get("subsection_title", "") if sub else "",
+         "enabled": True, "added": True, "manual_query": (manual_query or "").strip()}
+    # direkt hinter dem letzten Geschwister einfügen (Reihenfolge des Inhaltsverzeichnisses)
+    after = sibs[-1][0] if sibs else None
+    items, new = list(proj["topics"].items()), {}
+    for i, (k2, v) in enumerate(items):
+        new[k2] = v
+        if k2 == after:
+            new[tid] = t
+    if tid not in new:
+        new[tid] = t
+    proj["topics"].clear()
+    proj["topics"].update(new)
+    return tid
+
+
+def new_topic_parents(proj: dict) -> list[tuple[str, str]]:
+    """[(Schlüssel, Anzeige)] der Gliederungsebenen, unter die ein neues Thema eingefügt werden kann."""
+    out, seen = [], set()
+    for tid, t in proj["topics"].items():
+        if t.get("varia") or t.get("safety") or tid in (SAFETY, VARIA):
+            continue
+        sec, sub = _group_keys(t)
+        if sec not in seen:
+            seen.add(sec)
+            out.append((sec, f"{t.get('section_number', '')} {t.get('section_title', '')}".strip() or sec))
+        if sub and f"{sec}@{sub}" not in seen:
+            seen.add(f"{sec}@{sub}")
+            out.append((f"{sec}@{sub}", "   › " + f"{t.get('subsection_number', '')} "
+                                                 f"{t.get('subsection_title', '')}".strip()))
+    return out
+
+
+def run_new_topic(llm: LLM, proj: dict, tid: str, log) -> None:
+    """Klassische Literatursuche nur für ein nachträglich angelegtes Thema: Suchplan, PubMed, Bewertung,
+    Leitlinien. Die übrigen Themen und ihre Auswahl bleiben unverändert (keine neue Kapitelauswahl)."""
+    t = proj["topics"][tid]
+    chapter = (proj["toc"] or {}).get("chapter_title", "")
+    rules = proj.get("rules") or {}
+    von, bis = recommend.search_window(rules, proj.get("search_window"))
+    frame = proj.get("search_frame")
+    t["searchable"] = True
+    if not (t.get("plan") or {}).get("queries"):
+        log(f"Suchplan für „{t['title']}“ wird erstellt…")
+        plan = recommend.plan_search(llm, t, chapter, von, bis, frame)
+        plan["queries"] = [q for q in plan.get("queries", []) if (q.get("query") or "").strip()]
+        t["plan"] = plan
+        t["plan_rev"] = t.get("plan_rev", 0) + 1
+        t["parts_done"] = True
+    n = rules.get("pubs_per_topic") or MAX_PUBS_PER_TOPIC
+    res = recommend.recommend_for_topic(llm, t, chapter, rules, proj["email"], n, log,
+                                        window=proj.get("search_window"), plan=t["plan"], frame=frame)
+    proj["records"].update(res.pop("records"))
+    res.pop("plan", None)
+    manual = t.get("manual_query", "")
+    t.pop("rec_error", None)
+    t.pop("selected", None)
+    t.update(res)
+    t["manual_query"] = manual
+    t["ranked_rev"] = t.get("plan_rev", 0)
+    # schon anderswo ausgewählte Arbeiten bleiben dort (jede Arbeit nur einmal)
+    taken = set(current_topics(proj)) - set(t.get("recommended", []))
+    taken |= {p for x, o in proj["topics"].items() if x != tid for p in o.get("selected", o.get("recommended", []))}
+    t["recommended"] = [p for p in t.get("recommended", []) if p not in taken]
+    for p in t.get("recommended", []) + t.get("reserve", []):
+        rec = proj["records"].get(p)
+        if rec is not None and "is_oa" not in rec:
+            rec["is_oa"] = bool(unpaywall(rec.get("doi", ""), proj["email"]).get("is_oa"))
+    try:
+        run_guideline_search(llm, proj, log)
+        run_guideline_needs(llm, proj, log)
+    except AccountError:
+        raise
+    except Exception as ex:
+        _err(proj, f"Leitlinien {t['title']}", ex)
+    proj["check_ok"] = False
+    bump_selection(proj)
+    log(f"„{t['title']}“: {len(t.get('recommended', []))} Empfehlung(en), {len(t.get('reserve', []))} in Reserve.")
 
 
 def ensure_varia(proj: dict) -> None:
@@ -1850,6 +2079,41 @@ def apply_selection_package(proj: dict, data: bytes) -> dict:
     for t in proj["topics"].values():
         for p, it in (t.get("ranking") or {}).items():
             rankings.setdefault(p, it)
+    # Varia-Felder (2026-12-12): benutzte Felder werden zu Projekt-Themen; jede Überschrift, die die Autoren einer
+    # Publikation gegeben haben, wird ein eigenes Thema. Trägt sie den Titel eines inzwischen nachgesuchten Themas
+    # desselben Abschnitts, kommt die Arbeit in dieses Thema.
+    merged: dict[str, dict] = {}
+    for t in meta.get("topics", []):
+        tid = t.get("id") or ""
+        items = list(t.get("items", []))
+        if tid not in proj["topics"] and str(tid).startswith("VARIA"):
+            if not any(it.get("checked") for it in items):
+                continue
+            if not ensure_slot(proj, tid):
+                report["ignored"].append(tid)
+                continue
+        vt = proj["topics"].get(tid) or {}
+        if not (vt.get("varia") and not vt.get("varia_of")):
+            merged.setdefault(tid, {"id": tid, "items": []})["items"].extend(items)
+            continue
+        merged.setdefault(tid, {"id": tid, "items": []})
+        for x, o in proj["topics"].items():  # Themen früherer Importe neu aufbauen
+            if o.get("varia_of") == tid:
+                merged.setdefault(x, {"id": x, "items": []})
+        sec = (vt.get("varia_parent") or ["", ""])[0]
+        for it in items:
+            head = " ".join((it.get("heading") or "").split())
+            dst = tid
+            if head:
+                same = [x for x, o in proj["topics"].items() if not o.get("varia") and not o.get("safety")
+                        and _same_title(o["title"], head) and (tid == VARIA or _group_keys(o)[0] == sec)]
+                if same:
+                    dst = same[0]
+                    report["varia_to_topic"] = report.get("varia_to_topic", 0) + 1
+                elif it.get("checked"):
+                    dst = varia_heading_topic(proj, tid, head)
+            merged.setdefault(dst, {"id": dst, "items": []})["items"].append(it)
+    meta = {**meta, "topics": list(merged.values())}
     pkg_topics = [t for t in meta.get("topics", []) if t.get("id") in proj["topics"]]
     report["ignored"] += [t.get("id", "") for t in meta.get("topics", []) if t.get("id") not in proj["topics"]]
     # Auswahl neu aufbauen: nur die Unterkapitel aus dem Paket, alles Angehakte in der Reihenfolge der Autoren
@@ -3027,8 +3291,8 @@ def headings_de(llm: LLM, proj: dict, topic_ids: list[str]) -> dict[str, str]:
         for level, src, focus in (("Abschnitt (x.x)", t.get("section_title") or "", ""),
                                   ("Unterabschnitt", t.get("subsection_title") or "", ""),
                                   ("Thema", t["title"], t.get("english_search_focus") or "")):
-            if not src.strip() or src == "Varia":
-                continue
+            if not src.strip() or src == "Varia" or (t.get("varia_heading") and src == t["varia_heading"]):
+                continue  # Überschriften der Autoren aus den Varia-Feldern gelten wörtlich
             c = ctx.setdefault(src, {"level": level, "focus": focus, "pubs": []})
             c["pubs"] += [x for x in pubs if x not in c["pubs"]]
     key = [f"v{HEADINGS_VERSION}"] + sorted(f"{k}|{'|'.join(sorted(v['pubs']))}" for k, v in ctx.items())

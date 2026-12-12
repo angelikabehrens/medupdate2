@@ -723,6 +723,15 @@ if proj.get("toc"):
     for tid, t in proj["topics"].items():
         if t.get("varia"):
             extras = [p for p, d in proj["pubs"].items() if d.get("extra") and d.get("topic_id") == tid]
+            _pubs_here = [p for p, x in pipeline._pub_list(proj) if x == tid]
+            if tid != pipeline.VARIA:  # Varia-Feld bzw. Überschrift der Autoren aus der Auswahlliste
+                if not _pubs_here:
+                    continue
+                with st.expander(f"📚 {t.get('section_number', '')} {t.get('subsection_number', '')} › {t['title']} "
+                                 f"(aus einem Varia-Feld der Autoren) – {len(_pubs_here)} Publikation(en)"):
+                    for p in _pubs_here:
+                        st.markdown(f"- {proj['records'].get(p, {}).get('title', p)}")
+                continue
             with st.expander(f"📚 Varia – {len(extras)} hochgeladene Publikation(en) ohne passendes Thema"):
                 t["enabled"] = st.checkbox("Varia in das Manuskript aufnehmen", value=t.get("enabled", True),
                                            key=f"en_{tid}")
@@ -810,6 +819,37 @@ if proj.get("toc"):
                                 + (f" · [Link]({link})" if link else ""))
             elif gl is not None:
                 st.caption("Keine Leitlinie gefunden.")
+
+    if proj.get("search_frame") and any("recommended" in t for t in proj["topics"].values()):
+        with st.expander("➕ Neues Thema nachträglich suchen (wenn ein Autor ein zusätzliches Thema wünscht)"):
+            st.caption("Für ein Thema, das im Inhaltsverzeichnis fehlt, sucht und bewertet die App nur dieses eine "
+                       "Thema (ca. 0,5–1 USD). Die übrigen Themen und ihre Auswahl bleiben unverändert. Danach "
+                       "„Link aktualisieren“ drücken: Der Autor öffnet den Link, lädt mit „Gespeicherte Arbeitsliste "
+                       "öffnen“ seinen gespeicherten Stand und behält alles; das neue Thema erscheint zusätzlich. "
+                       "Publikationen, die er im Varia-Feld dieses Abschnitts unter genau dieser Überschrift "
+                       "hochgeladen hat, wandern dabei in das neue Thema.")
+            _parents = pipeline.new_topic_parents(proj)
+            with st.form("new_topic_form"):
+                _nt_title = st.text_input("Überschrift des neuen Themas (wie vom Autor gewünscht)")
+                _nt_parent = st.selectbox("Einordnen unter", [k for k, _ in _parents],
+                                          format_func=dict(_parents).get) if _parents else ""
+                _nt_query = st.text_input("Eigene Suchbegriffe (freiwillig, zusätzlich zur KI-Suche)")
+                _nt_go = st.form_submit_button("🔎 Thema anlegen, suchen und bewerten (ca. 0,5–1 USD)",
+                                               disabled=_running)
+            if _nt_go:
+                if not _nt_title.strip():
+                    st.warning("Bitte eine Überschrift eingeben.")
+                else:
+                    _nt_llm = get_llm()
+                    if _nt_llm:
+                        _nt_tid = pipeline.add_new_topic(proj, _nt_title, _nt_parent or "", _nt_query)
+                        run_with_status(f"Neues Thema „{_nt_title.strip()}“ wird gesucht",
+                                        lambda log, _x=_nt_tid: pipeline.run_new_topic(_nt_llm, proj, _x, log), _nt_llm)
+            _added = [t for t in proj["topics"].values() if t.get("added")]
+            if _added:
+                st.caption("Nachträglich angelegt: " + "; ".join(
+                    f"{t.get('number', '')} {t['title']} ({len(t.get('recommended', []))} Empfehlungen)".strip()
+                    for t in _added))
 
     if any("recommended" in t for t in proj["topics"].values()):
         st.download_button("⬇️ Literaturempfehlung als Word-Datei", data=pipeline.recommendation_docx(proj),

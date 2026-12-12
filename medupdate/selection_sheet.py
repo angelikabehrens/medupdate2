@@ -77,11 +77,20 @@ def sheet_data(proj: dict) -> dict:
     oe = pipeline.oe_pmids(proj)
     oe_best = {p: b for p, (b, _) in pipeline._best_topics(proj).items() if p in oe} if oe else {}
     topics, seen = [], set()
-    for tid, t in proj["topics"].items():
-        if not t.get("enabled", True):
+    # Varia-Felder (je Abschnitt/Unterabschnitt und am Kapitelende) für zusätzliche Themen der Autoren
+    slots = pipeline.varia_slots(proj)
+    all_topics = {**proj["topics"], **{k: v for k, v in slots.items() if k not in proj["topics"]}}
+    for tid in pipeline.topic_order(proj, all_topics):
+        t = all_topics[tid]
+        if not t.get("enabled", True) and tid not in slots:
+            continue
+        if t.get("varia") and tid not in slots:  # z.B. Varia-Feld eines inzwischen abgewählten Abschnitts
             continue
         rk = t.get("ranking") or {}
-        chosen = [p for p, x in pipeline._pub_list(proj) if x == tid]
+        # im Varia-Feld auch die Arbeiten der Themen, die aus seinen Überschriften entstanden sind
+        heads = {x: o.get("varia_heading", "") for x, o in proj["topics"].items() if o.get("varia_of") == tid}
+        topic_of = {p: x for p, x in pipeline._pub_list(proj)}
+        chosen = [p for p, x in topic_of.items() if x == tid or x in heads]
         others = [p for p in dict.fromkeys(list(t.get("recommended", [])) + list(t.get("reserve", []))
                                            + [p for p in rk if oe_best.get(p) == tid])
                   if p not in chosen and p not in cur]  # woanders ausgewählte Arbeiten stehen dort
@@ -104,10 +113,13 @@ def sheet_data(proj: dict) -> dict:
                 "design": it.get("study_design", ""), "rationale": it.get("rationale", ""),
                 "tier": plan.get(p) or (proj.get("tiers") or {}).get(p, ""), "status": status,
                 "has_fulltext": bool(d.get("full_text")), "is_oa": bool(rec.get("is_oa")),
-                "upload_name": d.get("upload_name", ""),
+                "upload_name": d.get("upload_name", ""), "heading": heads.get(topic_of.get(p), ""),
             })
-        topics.append({"id": tid, "number": t.get("number", ""), "title": t["title"],
-                       "section": f"{t.get('section_number', '')} {t.get('section_title', '')}".strip()
+        varia = tid in slots
+        topics.append({"id": tid, "number": t.get("number", ""), "title": "Varia" if varia else t["title"],
+                       "varia": varia, "section_key": pipeline._group_keys(t)[0],
+                       "section": "" if tid == pipeline.VARIA else
+                       f"{t.get('section_number', '')} {t.get('section_title', '')}".strip()
                        if t.get("section_title") and t.get("section_title") != t["title"] else "",
                        "items": items,
                        "guidelines": _sheet_guidelines(t),
@@ -262,6 +274,10 @@ padding:9px 10px;margin:6px 0;background:#fff}
 .st.info{background:var(--mist);color:var(--ink)}
 .extra-box{border-top:1px solid var(--line);padding:8px 14px;font-size:13px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .gl{font-size:13px;color:var(--muted);padding:4px 14px 8px}
+.topic.varia{border-style:dashed;background:#fbfcfb}.topic.varia .topic-head{background:#f1f4f2}
+.varia-head{font-size:13px}
+.varia-head input{font:inherit;font-size:14px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;flex:1 1 260px;max-width:520px}
+.varia-hint{font-size:13px;color:var(--muted);padding:4px 14px 0}
 .bg ul{margin:4px 0 0 18px;padding:0}.bg li{margin:2px 0}
 .gl-want{color:var(--ink);background:var(--ochre-tint);margin:4px 10px;border-radius:6px;padding:6px 12px}.gl-want ul{margin:4px 0 0 18px;padding:0}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:22px 0}
@@ -304,6 +320,7 @@ main{padding:10px}.pub{grid-template-columns:20px 22px 1fr;padding:8px}.row{grid
       <li>Reihenfolge ändern: Publikation am Griff <b>⠿</b> ziehen, auch in ein anderes Unterkapitel. Alternativ (und auf dem Handy) die Pfeile oder „Verschieben nach …“ verwenden.</li>
       <li>Bitte laden Sie die PDF-Datei der Publikation direkt bei der Publikation hoch („Datei hochladen“). Die Datei wird sofort geprüft, ob es sich um die korrekte Publikation handelt.</li>
       <li>Weitere von Ihnen gewünschte Publikationen, die sich nicht in der Liste befinden, bitte am Ende des jeweiligen Unterkapitels unter „Weitere Publikationen zu diesem Unterkapitel“ hochladen. Leitlinien bitte unterhalb der Literaturliste in der Leitlinienbox hochladen. Bitte laden Sie ausschließlich Leitlinien mit relevantem Bezug hoch. Die KI kann auf öffentlich zugängliche Leitlinien zugreifen. Sollten Sie eine neue Leitlinie als Publikation würdigen wollen, ergänzen Sie diese als „weitere Publikation“ im entsprechenden Unterkapitel.</li>
+      <li>Sie möchten ein zusätzliches Thema oder Unterthema aufnehmen? Am Ende jedes Abschnitts und am Ende der Liste steht ein Feld „Varia“. Dort können Sie Publikationen zu Themen hochladen, die im Inhaltsverzeichnis fehlen, und bei jeder Publikation die Überschrift ihres Themas eintragen (gleiche Überschrift = gemeinsames Thema, ohne Überschrift erscheint sie unter „Varia“). Für diese Themen gibt es keine Literatursuche. Wird ein Varia-Feld nicht genutzt, entfällt es im Manuskript.</li>
       <li>Wenn Sie die Arbeit unterbrechen, speichern Sie Ihre Auswahl der Publikationen mit den von Ihnen hochgeladenen Dateien unter „Auswahl speichern“. Es wird eine ZIP-Datei erstellt, die Sie in Ihrem Download-Ordner finden (ggf. Download erlauben). Zum Fortsetzen laden Sie die gespeicherte Datei unter „Gespeicherte Arbeitsliste öffnen“ hoch und arbeiten dort weiter.</li>
       <li>Wenn Sie Ihre Bearbeitung abgeschlossen haben, speichern Sie das Ergebnis erneut unter „Auswahl speichern“. Es entsteht wiederum eine ZIP-Datei. Diese schicken Sie je nach Größe per Mail oder meist über einen Cloud-Link (z. B. WeTransfer) an <b>proapp@myluo.io</b>.</li>
     </ol>
@@ -341,7 +358,7 @@ function init(){
   for (const t of DATA.topics){
     state.order.push(t.id);
     state.topics[t.id] = {meta: t, items: t.items.map(i => i.id)};
-    for (const i of t.items) state.pubs[i.id] = Object.assign({}, i, {kind: "pub", file: null, check: ""});
+    for (const i of t.items) state.pubs[i.id] = Object.assign({}, i, {kind: "pub", file: null, check: "", vhead: i.heading || ""});
   }
   render();
 }
@@ -432,6 +449,8 @@ function pubHtml(id, tid, idx, n){
   }
   const up = p.kind === "pub" ? '<span class="up">PDF: <label class="filebtn">Datei hochladen<input type="file" accept=".pdf,application/pdf" data-act="upload" data-id="' + esc(id) + '"></label></span>' : "";
   const rm = p.kind === "extra" ? '<button class="btn small" data-act="rmextra" data-id="' + esc(id) + '">Entfernen</button>' : "";
+  const vh = state.topics[tid] && state.topics[tid].meta.varia ?
+    '<div class="row varia-head"><label for="ph-' + esc(id) + '">Überschrift des Themas:</label><input type="text" id="ph-' + esc(id) + '" data-act="phead" data-id="' + esc(id) + '" placeholder="leer = Varia" value="' + esc(p.vhead || "") + '"></div>' : "";
   return '<div class="pub' + (p.checked ? "" : " off") + '" draggable="true" data-id="' + esc(id) + '">' +
     '<span class="handle" title="Ziehen zum Verschieben">⠿</span>' +
     '<input type="checkbox" data-act="check" data-id="' + esc(id) + '"' + (p.checked ? " checked" : "") + ' aria-label="Auswählen">' +
@@ -440,7 +459,7 @@ function pubHtml(id, tid, idx, n){
       '<div class="meta">' + esc([p.authors, p.source].filter(Boolean).join(" · ")) + (links.length ? " · " + links.join(" · ") : "") + "</div>" +
       '<div class="meta">' + tags.join("") + (p.design ? " " + esc(p.design) : "") + "</div>" +
       (p.rationale ? '<div class="why">' + esc(p.rationale) + "</div>" : "") +
-    "</div>" +
+    "</div>" + vh +
     '<div class="row">' + up + " " + st + "</div>" +
     '<div class="row">' +
       '<button class="btn small" data-act="up" data-id="' + esc(id) + '"' + (idx === 0 ? " disabled" : "") + ' title="nach oben">↑</button>' +
@@ -474,6 +493,7 @@ function render(){
   const root = $("#topics"); let html = "", lastSec = null;
   for (const tid of state.order){
     const m = state.topics[tid].meta, items = state.topics[tid].items;
+    if (m.varia){ html += variaHtml(tid); continue; }
     if (m.section && m.section !== lastSec) html += '<h2 class="section">' + esc(m.section) + "</h2>";
     lastSec = m.section || lastSec;
     html += '<div class="topic"><div class="topic-head"><h3>' + esc(topicLabel(tid)) + '</h3><span class="topic-count" id="cnt-' + esc(tid) + '"></span></div>';
@@ -486,6 +506,20 @@ function render(){
   root.innerHTML = html;
   renderGl();
   updateCounter();
+}
+
+// Varia-Feld (am Ende eines Abschnitts bzw. der Liste): zusätzliche Themen der Autoren, ohne Literatursuche
+function variaHtml(tid){
+  const x = state.topics[tid], m = x.meta, items = x.items, top = tid === "VARIA";
+  let h = top ? '<h2 class="section">Zusätzliche Themen</h2>' : "";
+  h += '<div class="topic varia"><div class="topic-head"><h3>' + esc(topicLabel(tid)) + '</h3><span class="topic-count" id="cnt-' + esc(tid) + '"></span></div>';
+  h += '<div class="varia-hint">' + (top ? "Zusätzliches Thema auf der obersten Gliederungsebene, das im Inhaltsverzeichnis fehlt."
+       : "Zusätzliches Unterthema für diesen Abschnitt, das im Inhaltsverzeichnis fehlt.") +
+       " Publikationen hier hochladen oder mit „Verschieben nach …“ hierher verschieben und bei jeder Publikation die Überschrift ihres Themas eintragen. Publikationen mit gleicher Überschrift bilden ein gemeinsames Thema; ohne Überschrift stehen sie unter „Varia“. Keine Literatursuche; bleibt das Feld leer, entfällt es.</div>";
+  h += '<div class="list" data-topic="' + esc(tid) + '">' +
+    (items.length ? items.map((id, i) => pubHtml(id, tid, i, items.length)).join("") : '<div class="empty">Noch keine Publikation.</div>') + "</div>";
+  h += '<div class="extra-box">Publikation zu diesem Thema (PDF): <label class="filebtn">Datei hochladen<input type="file" accept=".pdf,application/pdf" multiple data-act="extra" data-topic="' + esc(tid) + '"></label></div></div>';
+  return h;
 }
 
 function renderGl(){
@@ -526,6 +560,10 @@ async function addExtra(tid, file){
   state.topics[tid].items.push(id); state.dirty = true; render();
 }
 
+document.addEventListener("input", e => {
+  const el = e.target; if (el.dataset.act !== "phead") return;
+  state.pubs[el.dataset.id].vhead = el.value; state.dirty = true;
+});
 document.addEventListener("change", async e => {
   const el = e.target, act = el.dataset.act, id = el.dataset.id;
   if (act === "check"){ state.pubs[id].checked = el.checked; state.dirty = true; el.closest(".pub").classList.toggle("off", !el.checked); updateCounter(); }
@@ -617,6 +655,7 @@ function save(){
     const items = [];
     for (const id of state.topics[tid].items){
       const p = state.pubs[id], it = {kind: p.kind, id: p.kind === "pub" ? id : "", checked: !!p.checked, title: p.title};
+      if (state.topics[tid].meta.varia && (p.vhead || "").trim()) it.heading = p.vhead.trim();
       if (p.file && p.check !== "nein"){
         const path = "dateien/" + String(++k).padStart(3, "0") + "_" + safeName(p.file.name);
         entries.push([path, p.file.buf]); it.file = path; it.file_name = p.file.name;
@@ -658,15 +697,29 @@ async function openPackage(file){
         id = "x" + (++state.seq) + "_" + Date.now();
         state.pubs[id] = {id: id, kind: "extra", checked: it.checked, title: it.title || it.file_name, authors: "", source: "Datei: " + it.file_name, status: "zusätzlich", check: "zusätzlich"};
       } else if (!state.pubs[id]) continue;
-      const p = state.pubs[id]; p.checked = !!it.checked;
+      const p = state.pubs[id]; p.checked = !!it.checked; p.vhead = it.heading || "";
       if (it.file && files[it.file]){ p.file = {name: it.file_name, buf: files[it.file]}; p.check = it.check || "ungeprüft"; }
       newItems[t.id].push(id); placed.add(id);
     }
   }
   for (const tid of state.order) for (const id of state.topics[tid].items) if (!placed.has(id) && state.pubs[id] && state.pubs[id].kind === "pub") newItems[tid].push(id);
+  // Überschriften der Varia-Felder; wurde für eine solche Überschrift inzwischen eine Literatursuche gemacht
+  // (neues Thema in dieser Liste), wandern die Arbeiten des Varia-Felds dorthin
+  const savedIds = new Set((meta.topics || []).map(t => t.id)); let movedV = 0;
+  for (const vid of state.order){
+    if (!state.topics[vid].meta.varia) continue;
+    const vsec = state.topics[vid].meta.section_key, keep = [];
+    for (const id of newItems[vid]){
+      const head = (state.pubs[id].vhead || "").trim();
+      const dst = head && state.order.find(x => !savedIds.has(x) && !state.topics[x].meta.varia && norm(state.topics[x].meta.title) === norm(head)
+                                        && (vid === "VARIA" || state.topics[x].meta.section_key === vsec));
+      if (dst){ newItems[dst].push(id); state.pubs[id].vhead = ""; movedV++; } else keep.push(id);
+    }
+    newItems[vid] = keep;
+  }
   for (const tid of state.order) state.topics[tid].items = newItems[tid];
   state.guidelines = (meta.guidelines || []).filter(g => files[g.file]).map(g => ({file: {name: g.file_name, buf: files[g.file]}, topic: g.topic_id || "", pdf: true}));
-  state.dirty = false; render(); toast("Arbeitsliste geöffnet.");
+  state.dirty = false; render(); toast("Arbeitsliste geöffnet." + (movedV ? " " + movedV + " Publikation(en) aus einem Varia-Feld stehen jetzt im neu gesuchten Thema." : ""));
 }
 
 $("#saveBtn").addEventListener("click", save);

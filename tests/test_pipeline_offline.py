@@ -575,7 +575,7 @@ def test_selection_package(monkeypatch_pubmed=True):
     html = S.build_sheet(proj).decode("utf-8")
     data = json.loads(re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S).group(1)
                       .replace("<\\/", "</"))
-    assert data["target"] == 3 and [t["id"] for t in data["topics"]] == ["T1", "T2"]
+    assert data["target"] == 3 and [t["id"] for t in data["topics"]] == ["T1", "T2", "VARIA"]
     assert [(i["id"], i["checked"]) for i in data["topics"][1]["items"]] == [("3", True), ("4", False)]
     assert S.build_sheet_zip(proj)[:2] == b"PK"
     meta = {"format": S.FORMAT, "version": 1, "project_id": proj["id"], "edited_by": "Dr. X",
