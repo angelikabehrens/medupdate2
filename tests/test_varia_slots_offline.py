@@ -152,3 +152,34 @@ if __name__ == "__main__":
     test_new_topic_search_and_merge()
     test_old_package_still_imports()
     print("OK")
+
+
+def test_package_from_other_project_is_blocked():
+    """Angelika 2026-12-13: Paket und geladener Zwischenstand müssen zusammengehören."""
+    import copy
+    proj = _proj()
+    meta = {"project_id": "fremd0000000", "chapter": "12 Onkologie unterer GI",
+            "topics": [{"id": "T1", "items": [{"kind": "pub", "id": "1", "checked": True},
+                                               {"kind": "pub", "id": "999", "checked": True}]}]}
+    before = copy.deepcopy(proj)
+    try:
+        pipeline.apply_selection_package(proj, _pkg(meta))
+        raise AssertionError("fremdes Paket wurde übernommen")
+    except pipeline.PackageMismatch as ex:
+        m = ex.match
+        assert (m["ok"], m["known"], m["total"], m["same_chapter"]) == (False, 1, 2, False), m
+        assert m["chapter_proj"] == "8 pAVK" and m["chapter_pkg"] == "12 Onkologie unterer GI"
+    assert proj == before, "nichts darf verändert werden"
+    res = pipeline.apply_selection_package(proj, _pkg(meta), allow_other=True)
+    assert res["report"]["other_project"] and res["report"]["selected"] == 1
+
+
+def test_package_match_same_project_and_without_id():
+    proj = _proj()
+    ok = S.package_match(proj, {"project_id": proj["id"], "topics": []})
+    assert ok["ok"]
+    items = [{"kind": "pub", "id": str(i), "checked": True} for i in range(1, 6)]
+    assert S.package_match(proj, {"chapter": "8 pAVK", "topics": [{"id": "T1", "items": items}]})["ok"]
+    assert not S.package_match(proj, {"chapter": "9 Varikose", "topics": [{"id": "T1", "items": items}]})["ok"]
+    other = [{"kind": "pub", "id": f"x{i}"} for i in range(5)]
+    assert not S.package_match(proj, {"chapter": "8 pAVK", "topics": [{"id": "T1", "items": other}]})["ok"]

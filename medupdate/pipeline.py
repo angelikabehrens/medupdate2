@@ -2055,20 +2055,33 @@ def check_assignment(llm: LLM, proj: dict, uploads: dict[str, bytes], log,
     proj["check_ok"] = True
 
 
-def apply_selection_package(proj: dict, data: bytes) -> dict:
+class PackageMismatch(ValueError):
+    """Das Paket der Auswahlliste gehört nicht zum geladenen Projekt; match = selection_sheet.package_match."""
+
+    def __init__(self, match: dict):
+        super().__init__("Das Paket gehört nicht zu diesem Projekt.")
+        self.match = match
+
+
+def apply_selection_package(proj: dict, data: bytes, allow_other: bool = False) -> dict:
     """Übernimmt das ZIP-Paket der Auswahlliste (selection_sheet): Auswahl, Reihenfolge und Unterkapitel der
     Autoren gelten als manuell festgelegt; PDFs werden bei ihrer Publikation abgelegt (mit Prüfung), Leitlinien
     dem gewählten Unterkapitel zugeordnet. Zusätzliche Publikationen gibt die Funktion zurück; sie laufen über
     check_assignment (Identifikation). Rückgabe: {"uploads", "forced_topics", "report"}."""
     from .files import extract_text
-    from .selection_sheet import read_package
+    from .selection_sheet import package_match, read_package
     meta, files = read_package(data)
+    match = package_match(proj, meta)
+    if not match["ok"] and not allow_other:
+        # Vor jeder Änderung und vor jeder KI abbrechen (Angelika 2026-12-13: Zwischenstand und Paket gehörten
+        # nicht zusammen, die App hat es trotzdem übernommen)
+        raise PackageMismatch(match)
     # Frühere Kürzungen wegen der Vorgaben nicht wiederherstellen: es zählt die Auswahl der Autoren
     proj["limit_dropped"] = []
     for d in proj["pubs"].values():
         d.pop("limit_dropped", None)
     report = {"selected": 0, "moved": 0, "pdfs": 0, "pdf_warn": [], "extra": 0, "guidelines": 0, "ignored": [],
-              "other_project": bool(meta.get("project_id") and meta.get("project_id") != proj.get("id")),
+              "other_project": not match["ok"],
               "edited_by": meta.get("edited_by", "")}
     home = {}
     for tid, t in proj["topics"].items():

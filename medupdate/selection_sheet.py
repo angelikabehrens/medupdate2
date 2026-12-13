@@ -220,6 +220,35 @@ def read_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
     return meta, files
 
 
+def _norm_chapter(s: str) -> str:
+    return " ".join(re.sub(r"[^0-9a-zäöüß]+", " ", (s or "").lower()).split())
+
+
+def package_match(proj: dict, meta: dict) -> dict:
+    """Prüft, ob ein Paket der Auswahlliste zum geladenen Projekt (Zwischenstand) gehört – ohne KI, ohne Änderung.
+    Maßgeblich ist die Projektkennung, die beim Erstellen der Liste ins Paket geschrieben wird. Zur Erklärung
+    werden Kapitel und Anteil der Paket-Publikationen verglichen, die im Projekt vorkommen.
+    Rückgabe: {"ok", "reason", "chapter_pkg", "chapter_proj", "known", "total", "created", "saved_at"}."""
+    toc = proj.get("toc") or {}
+    chapter_proj = f"{toc.get('chapter_number', '')} {toc.get('chapter_title', '')}".strip()
+    chapter_pkg = (meta.get("chapter") or "").strip()
+    ids = [str(it.get("id")) for t in meta.get("topics", []) for it in t.get("items", [])
+           if it.get("kind", "pub") == "pub" and it.get("id")]
+    records = proj.get("records") or {}
+    known = sum(1 for p in ids if p in records)
+    pid = meta.get("project_id") or ""
+    same_chapter = bool(chapter_pkg and chapter_proj) and _norm_chapter(chapter_pkg) == _norm_chapter(chapter_proj)
+    if pid:
+        ok = pid == proj.get("id")
+        reason = "" if ok else "id"
+    else:  # Paket ohne Kennung: nach Kapitel und Publikationen urteilen
+        ok = (same_chapter or not chapter_pkg) and (not ids or known >= 0.8 * len(ids))
+        reason = "" if ok else "content"
+    return {"ok": ok, "reason": reason, "chapter_pkg": chapter_pkg, "chapter_proj": chapter_proj,
+            "same_chapter": same_chapter, "known": known, "total": len(ids),
+            "created": meta.get("created", ""), "saved_at": (meta.get("saved_at") or "")[:10]}
+
+
 _TEMPLATE = r"""<!doctype html>
 <html lang="de">
 <head>

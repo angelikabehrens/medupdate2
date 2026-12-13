@@ -960,24 +960,52 @@ if any("recommended" in t for t in proj["topics"].values()):
                                     type=["zip"])
         st.caption("Übernimmt Auswahl, Reihenfolge, Unterkapitel, PDFs und Leitlinien der Autoren und prüft danach "
                    "die Themenzuordnung. Die Festlegungen der Autoren ändert die KI nicht. Kosten ca. 0,2–1 USD.")
+        _mm = st.session_state.get("pkg_mismatch")
+        pkg_force = (st.checkbox("Ich habe geprüft: Das Paket gehört trotzdem zu diesem Kapitel – übernehmen.",
+                                 key="pkg_force") if _mm and _mm.get("project") == proj.get("id") else False)
         go_pkg = st.form_submit_button("📥 Auswahl der Autoren übernehmen und prüfen", type="primary")
+    if go_pkg and pkg_file is None:
+        st.warning("Bitte zuerst das ZIP-Paket der Autoren auswählen.")
     if go_pkg and pkg_file is not None:
         llm = get_llm(CHECK_BUDGET_USD)
         if llm:
+            res = None
             try:
-                res = pipeline.apply_selection_package(proj, pkg_file.getvalue())
+                res = pipeline.apply_selection_package(proj, pkg_file.getvalue(), allow_other=bool(pkg_force))
+            except pipeline.PackageMismatch as ex:
+                st.session_state["pkg_mismatch"] = {"project": proj.get("id"), **ex.match}
+                st.session_state.pop("pkg_report", None)
+                st.rerun()
             except ValueError as ex:
                 st.error(str(ex))
-                res = None
             if res:
+                st.session_state.pop("pkg_mismatch", None)
                 r = res["report"]
                 if r["other_project"]:
-                    st.warning("Das Paket wurde aus einer Auswahlliste eines anderen Projekts erstellt. Übernommen "
-                               "wurden nur Publikationen, die in diesem Projekt vorkommen.")
+                    st.warning("Das Paket stammt aus der Auswahlliste eines anderen Projekts und wurde auf Ihren "
+                               "Wunsch trotzdem übernommen. Übernommen wurden nur Publikationen, die in diesem "
+                               "Projekt vorkommen.")
                 st.session_state["pkg_report"] = r
                 run_with_status("Auswahl der Autoren wird übernommen",
                                 lambda log: pipeline.check_assignment(llm, proj, res["uploads"], log,
                                                                       forced_topics=res["forced_topics"]), llm)
+    _mm = st.session_state.get("pkg_mismatch")
+    if _mm and _mm.get("project") == proj.get("id"):
+        _pkg_ch = f"„{_mm['chapter_pkg']}“" if _mm.get("chapter_pkg") else "ohne Kapitelangabe"
+        _when = f", Liste vom {_mm['created']}" if _mm.get("created") else ""
+        _saved = f", gespeichert am {_mm['saved_at']}" if _mm.get("saved_at") else ""
+        st.error(
+            "⛔ **Das Paket gehört nicht zum geladenen Zwischenstand. Nichts wurde übernommen, es sind keine Kosten "
+            "entstanden.**\n\n"
+            f"- Paket der Autoren: Kapitel {_pkg_ch}{_when}{_saved}\n"
+            f"- Geladener Zwischenstand: Kapitel „{_mm.get('chapter_proj') or '–'}“\n"
+            f"- Von {_mm['total']} Publikationen im Paket kommen {_mm['known']} in diesem Projekt vor.\n\n"
+            + ("Kapitel und Publikationen stimmen überein, die Liste wurde aber aus einem anderen Projekt erstellt "
+               "(z. B. einem früheren Lauf desselben Kapitels). "
+               if _mm.get("same_chapter") and _mm["total"] and _mm["known"] >= 0.8 * _mm["total"] else "")
+            + "Bitte den passenden Zwischenstand laden oder das passende Paket wählen. Wenn das Paket sicher zu "
+              "diesem Kapitel gehört, oben „Ich habe geprüft …“ anhaken und erneut auf „Auswahl der Autoren "
+              "übernehmen und prüfen“ klicken.")
     if st.session_state.get("pkg_report"):
         r = st.session_state["pkg_report"]
         st.success(f"Auswahl der Autoren{' (' + r['edited_by'] + ')' if r['edited_by'] else ''} übernommen: "
