@@ -11,6 +11,7 @@ from datetime import date
 from docx import Document
 
 from .citations import _CITE_RE, consolidate_literature_globally, dedupe_global_references, merge_repeated_citations
+from . import abbreviations
 from .config import MODEL_FAST
 from .docx_tools import AI_NOTICE, KURZ_MARK, add_ai_notice, copy_document_content_into_template
 
@@ -347,7 +348,8 @@ def fix_spelling_and_grammar(doc: Document, llm, cache: dict | None = None) -> i
 
 def run_formal_check(docx_bytes: bytes, llm, template_bytes: bytes | None = None, rules: dict | None = None,
                      format_references=None, bold_refs: list[str] | None = None,
-                     cache: dict | None = None, lang: str = "Deutsch") -> tuple[list[dict], bytes]:
+                     cache: dict | None = None, lang: str = "Deutsch",
+                     abbr_llm=None) -> tuple[list[dict], bytes]:
     """Führt die formale Prüfung des hochgeladenen (vom Nutzer überarbeiteten)
     Gesamtmanuskripts durch. Führt dabei zunächst alle publikationslokalen
     Literaturlisten zu einer gemeinsamen, fortlaufend nummerierten Liste am
@@ -420,10 +422,30 @@ def run_formal_check(docx_bytes: bytes, llm, template_bytes: bytes | None = None
         doc.save(corrected_buffer)
         corrected_bytes = corrected_buffer.getvalue()
 
+    # Abkürzungsverzeichnis auf neuer Seite hinter der Literaturliste (Angelika 2026-12-13); erst nach der
+    # Rechtschreibprüfung und der Übertragung in die Vorlage, damit es unverändert am Ende steht
+    abbr_entries: list = []
+    abbr_error = ""
+    try:
+        abbr_entries = abbreviations.explain(abbreviations.body_text_of(doc), abbr_llm or llm, lang,
+                                             cache.setdefault("abbr", {}) if cache is not None else None)
+        corrected_bytes = abbreviations.append_abbreviation_list(
+            corrected_bytes, abbr_entries, lang, font=None if template_bytes else "Arial")
+    except Exception as ex:  # noqa: BLE001 – das Manuskript entsteht auch ohne Verzeichnis
+        abbr_error = f"{type(ex).__name__}: {ex}"
+
     paragraphs = list(doc.paragraphs)
     full_text = "\n".join(p.text for p in paragraphs)
 
     befunde: list[dict] = []
+    if abbr_llm or llm:
+        befunde.append({
+            "punkt": "Abkürzungsverzeichnis (neue Seite nach der Literatur)",
+            "status": "⚠️" if abbr_error or not abbr_entries else "✅",
+            "begruendung": (f"Nicht erstellt: {abbr_error}" if abbr_error else
+                            f"{len(abbr_entries)} fachbezogene Abkürzungen aufgeführt." if abbr_entries else
+                            "Keine fachbezogenen Abkürzungen gefunden."),
+        })
 
     heading2_positions = [i for i, p in enumerate(paragraphs) if p.style.name == "Heading 2"]
     heading_issues: list[str] = []

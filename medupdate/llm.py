@@ -83,6 +83,7 @@ STEP_NAMES = {
     "references.apply_style": "Literaturverzeichnis formatieren",
     "formal._fix_spelling_batch": "Rechtschreibprüfung",
     "formal.run_formal_check_ai": "Formale Prüfung",
+    "abbreviations.explain": "Formale Prüfung",  # Abkürzungsverzeichnis
 }
 OTHER_STEP = "Sonstiges"
 
