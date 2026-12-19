@@ -3766,3 +3766,15 @@ def import_project(data: bytes) -> dict:
     base = new_project()
     base.update(proj)
     return base
+
+
+def manuscript_filename(proj: dict, lang: str, created: str = "") -> str:
+    """Dateiname des finalen Manuskripts: Manuskript_<DE|EN>_<Kapitelthema>_<Erstellungsdatum>.docx,
+    z. B. "Manuskript_DE_pAVK_Konservativ_2026-12-19.docx". Das Thema stammt aus dem Kapiteltitel des
+    Inhaltsverzeichnisses; Leer-, Binde- und Sonderzeichen werden zu einem Unterstrich."""
+    title = ((proj.get("toc") or {}).get("chapter_title") or "").strip()
+    topic = re.sub(r'[\\/:*?"<>|\s\-\u2013\u2014.,;()\[\]{}&+\'`]+', "_", title).strip("_")
+    topic = topic[:60].rstrip("_")
+    day = (created or "")[:10] or date.today().isoformat()
+    parts = ["Manuskript", lang] + ([topic] if topic else []) + [day]
+    return "_".join(parts) + ".docx"

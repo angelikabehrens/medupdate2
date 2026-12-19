@@ -1213,8 +1213,8 @@ if any("recommended" in t for t in proj["topics"].values()):
                        f"{out.get('version', 'unbekannt')}.")
         d1, d2, d3 = st.columns(3)
         today = date.today().isoformat()
-        d1.download_button("⬇️ Manuskript (Deutsch)", out["manuskript_DE"], f"Manuskript_DE_{today}.docx", DOCX_MIME)
-        d2.download_button("⬇️ Manuskript (Englisch)", out["manuskript_EN"], f"Manuskript_EN_{today}.docx", DOCX_MIME)
+        d1.download_button("⬇️ Manuskript (Deutsch)", out["manuskript_DE"], pipeline.manuscript_filename(proj, "DE", out.get("created", "")), DOCX_MIME)
+        d2.download_button("⬇️ Manuskript (Englisch)", out["manuskript_EN"], pipeline.manuscript_filename(proj, "EN", out.get("created", "")), DOCX_MIME)
         d3.download_button("⬇️ Prüfprotokoll", out["pruefprotokoll"], f"Pruefprotokoll_{today}.docx", DOCX_MIME)
         with st.expander("Prüfprotokoll ansehen"):
             for b in out.get("befunde", []):
