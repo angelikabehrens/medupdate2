@@ -16,6 +16,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 
+from . import deepl
 from . import appraisal as A
 from . import guidelines as G
 from . import intake, prior, pubmed, recommend
@@ -2361,7 +2362,7 @@ def _appraisal_inputs(proj: dict, p: str, tid: str, with_docs: bool = True) -> t
 
 # Felder, die auf der Würdigung aufbauen und neu entstehen müssen, wenn sie ersetzt wird
 _APPRAISAL_DERIVED = ("body_en", "literature", "short_en", "short_de", "styled_de", "style_ok", "short_v",
-                      "short_compact", "short_tier")
+                      "short_compact", "short_tier", "short_de_by")
 
 
 def _appraise(llm: LLM, proj: dict, items: list[tuple[str, str]], lean: set[str], log, batch: bool,
@@ -2702,22 +2703,55 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
             proj["pubs"][p]["short_compact"] = dict(compact)
             proj["pubs"][p]["short_tier"] = proj["tiers"][p]
 
-    # 5. Übersetzung ins Deutsche
+    # 5. Endübersetzung ins Deutsche: DeepL, wenn ein Schlüssel hinterlegt ist (Wunsch der Autorin,
+    # 2026-12-19: Statistik treffender); antwortet DeepL nicht, übersetzt Claude wie bisher.
+    use_deepl = deepl.available()
+    if use_deepl and options.get("deepl_redo"):
+        # Vorhandene deutsche Fassungen von Claude mit DeepL erneuern; Stilfassung baut darauf auf
+        for p, _ in ready:
+            d = proj["pubs"][p]
+            if d.get("short_de") and d.get("short_de_by") != "deepl":
+                for k in ("short_de", "styled_de", "style_ok", "short_de_by"):
+                    d.pop(k, None)
     todo = [(p, p) for p, _ in ready if not proj["pubs"][p].get("short_de")]
+    deepl_state = {"off": not use_deepl, "reason": "", "lock": threading.Lock()}
+    chars_before = deepl.chars_used()
 
     def to_de(p):
         d, rec = proj["pubs"][p], proj["records"].get(p, {})
-        out = {"short_de": A.translate_structured(llm, d["short_en"])}
+        out = None
+        if not deepl_state["off"]:
+            try:
+                out = {"short_de": deepl.translate_structured(d["short_en"]), "short_de_by": "deepl"}
+            except deepl.DeepLError as ex:
+                with deepl_state["lock"]:
+                    deepl_state["reason"] = deepl_state["reason"] or str(ex)
+                    if ex.permanent:
+                        deepl_state["off"] = True  # für den Rest des Laufs gleich Claude nehmen
+        if out is None:
+            out = {"short_de": A.translate_structured(llm, d["short_en"]), "short_de_by": "claude"}
         if proj["tiers"][p] == "2 Seiten" and rec.get("abstract"):
             out["abstract_de"] = A.translate_abstract(llm, rec["abstract"])
         return out
 
-    log("Übersetzung ins Deutsche…")
+    if todo:
+        log("Übersetzung ins Deutsche mit DeepL…" if use_deepl else "Übersetzung ins Deutsche…")
     for p, res in _parallel(todo, to_de, log, "Übersetzung").items():
         if isinstance(res, Exception):
             _err(proj, f"Übersetzung {p}", res)
         else:
             proj["pubs"][p].update(res)
+    if todo and use_deepl:
+        n_claude = sum(1 for p, _ in todo if proj["pubs"][p].get("short_de_by") == "claude")
+        n_chars = deepl.chars_used() - chars_before
+        proj["deepl_chars"] = proj.get("deepl_chars", 0) + n_chars
+        if n_claude:
+            msg = (f"DeepL nicht verfügbar ({deepl_state['reason'] or 'unbekannter Grund'}); Claude hat "
+                   f"{n_claude} von {len(todo)} Würdigungen übersetzt.")
+            proj["errors"].append({"where": "Endübersetzung", "error": msg})
+            log(msg)
+        else:
+            log(f"DeepL hat {len(todo)} Würdigungen übersetzt ({n_chars:,} Zeichen).".replace(",", "."))
 
     # 6. State of the Art: einer je Hauptabschnitt, vor dem Thema mit der hochwertigsten Publikation
     # (bei Gleichstand: mit den meisten Publikationen)

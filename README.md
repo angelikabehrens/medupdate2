@@ -41,6 +41,7 @@ Zwischenstände lassen sich in der Seitenleiste speichern und später wieder lad
    - `APP_PASSWORD` – optionaler Zugangscode
    - `UNPAYWALL_EMAIL` – optional
    - `NCBI_API_KEY` – optional, kostenloser PubMed-Schlüssel: 9 statt ~3 Anfragen pro Sekunde, weniger Fehler 429
+   - `DEEPL_API_KEY` – optional, DeepL-API-Schlüssel für die Endübersetzung ins Deutsche (nur ein API-Tarif, nicht das Übersetzer-Abo); ohne Schlüssel oder bei Ausfall übersetzt Claude
    - `PARALLEL_WORKERS` – optional, Standard 2; bei Abbrüchen wegen Rate-Limit auf `"1"` setzen
 4. Zugriff unter "Share" auf **private** stellen und Nutzer per E-Mail einladen.
 

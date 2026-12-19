@@ -17,7 +17,7 @@ from datetime import date
 
 import streamlit as st
 
-from medupdate import appraisal as A, cost_statement, pipeline, prior, recommend, selection_sheet, toc_merge
+from medupdate import appraisal as A, cost_statement, deepl, pipeline, prior, recommend, selection_sheet, toc_merge
 from medupdate.config import APP_VERSION, secret
 from medupdate.files import extract_text
 from medupdate.llm import LLM
@@ -90,6 +90,10 @@ with st.sidebar:
     else:
         st.header("🔑 KI-Zugang")
         api_key = st.text_input("Anthropic-API-Schlüssel", type="password")
+    st.caption("🌐 Endübersetzung ins Deutsche: DeepL (bei Ausfall automatisch Claude)" if deepl.available()
+               else "🌐 Endübersetzung ins Deutsche: Claude (kein DeepL-Schlüssel hinterlegt)")
+    if proj.get("deepl_chars"):
+        st.caption(f"DeepL in diesem Projekt bisher: {proj['deepl_chars']:,} Zeichen".replace(",", "."))
     if proj.get("cost_usd"):
         st.caption(f"KI-Kosten dieses Projekts bisher ≈ {usd(proj['cost_usd'])} USD")
         _co = pipeline.cost_overview(proj)
@@ -1150,6 +1154,15 @@ if any("recommended" in t for t in proj["topics"].values()):
             f"Bereits gekürzte Würdigungen neu kürzen (verständlichere Methodik/Statistik, abwechslungsreiches "
             f"Fazit, kürzere Sätze; {n_old} betroffen, ca. {0.3 * n_old:.0f} USD)", value=False, disabled=not n_old,
             help="Die kritischen Würdigungen selbst werden nicht neu erstellt, nur Kürzung, Übersetzung und Stil.")
+        n_claude_de = sum(1 for d in proj.get("pubs", {}).values()
+                          if d.get("short_de") and d.get("short_de_by") != "deepl")
+        opt_deepl_redo = st.checkbox(
+            f"Vorhandene deutsche Fassungen mit DeepL neu übersetzen ({n_claude_de} bisher von Claude übersetzt)",
+            value=False, disabled=not (deepl.available() and n_claude_de),
+            help="Neue Würdigungen übersetzt DeepL ohnehin, sobald ein DeepL-Schlüssel hinterlegt ist. Mit diesem "
+                 "Häkchen erneuert DeepL auch die deutschen Fassungen, die früher Claude übersetzt hat. Danach "
+                 "laufen Stilanpassung und Fazit-Abwechslung für diese Würdigungen noch einmal (Claude, "
+                 "wenige Cent je Publikation); DeepL rechnet nach Zeichen ab (ca. 1.000–2.500 je Würdigung).")
         go2 = st.form_submit_button("✍️ Manuskript automatisch erstellen", disabled=not ready, type="primary")
 
     if go2 and ready:
@@ -1161,7 +1174,7 @@ if any("recommended" in t for t in proj["topics"].values()):
                 "sota": False, "transitions": opt_trans, "style": opt_style, "trial": opt_trial,
                 "trial_topic": opt_trial_topic, "own_refs": opt_own, "joint": opt_joint,
                 "reshorten": opt_reshorten, "compact_stats": opt_cstats, "compact_comment": opt_ccomm,
-                "batch": bool(opt_batch), "lean_news": bool(opt_lean)}), llm)
+                "batch": bool(opt_batch), "lean_news": bool(opt_lean), "deepl_redo": bool(opt_deepl_redo)}), llm)
 
     # 2c. Vergleich für die schlanke Würdigung (Entscheidungshilfe, bevor der Schalter oben genutzt wird)
     with st.expander("🧪 Vergleich: Kurznachricht aus vollständiger und aus schlanker Würdigung",
