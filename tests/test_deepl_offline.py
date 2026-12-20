@@ -117,3 +117,62 @@ def test_pipeline_deepl_then_fallback(monkeypatch):
 def test_no_key_means_claude(monkeypatch):
     monkeypatch.setattr(D, "api_key", lambda: "")
     assert not D.available()
+
+
+def test_bold_markdown_labels_and_wrong_german_labels(monkeypatch):
+    """2026-12-20: „**Comment:**“ wurde nicht als Label erkannt, DeepL schrieb „Anmerkungen“ bzw.
+    „Schlussfolgerung für die klinische Praxis“; Fettdruck und grauer Kasten fehlten."""
+    sent = []
+
+    def post(url, json=None, headers=None, timeout=None):
+        sent.extend(json["text"])
+        rep = {"**Comment:**": "**Anmerkungen:**", "**Conclusion for Practice:**":
+               "**Schlussfolgerung für die klinische Praxis:**"}
+        out = []
+        for t in json["text"]:
+            for a, b in rep.items():
+                t = t.replace(a, b)
+            out.append({"text": t})
+        return FakeResp(200, {"translations": out})
+    monkeypatch.setattr(D.requests, "post", post)
+    en = ("**Study:** The trial (1).\n**Comment:** Strong data (2).\n"
+          "**Conclusion for Practice:** Practice changing.\nconclusion for practice: lower case.")
+    lines = D.translate_structured(en, key="k").split("\n")
+    assert lines[0].startswith("Studie: ") and lines[1].startswith("Kommentar: ")
+    assert lines[2].startswith("Fazit für die Praxis: ") and lines[3].startswith("Fazit für die Praxis: ")
+    assert not any("Comment" in t or "Conclusion" in t for t in sent), "Labels gehen nicht an DeepL"
+    # Reparatur schon übersetzter Fassungen
+    fixed = D.fix_labels("Anmerkungen: A.\n**Schlussfolgerung für die klinische Praxis:** B.\nStudie: C.")
+    assert fixed == "Kommentar: A.\nFazit für die Praxis: B.\nStudie: C."
+    from medupdate import docx_tools
+    from docx import Document
+    doc = Document()
+    docx_tools.render_line_with_bold_label(doc, fixed.split("\n")[1])
+    p = doc.paragraphs[-1]
+    assert p.runs[0].bold and p.runs[0].text == "Fazit für die Praxis:"
+
+
+def test_schlussfolgerungen_label_underlined():
+    """2026-12-20: „Authors' Conclusion“ heißt im deutschen Manuskript „Schlussfolgerungen:“, unterstrichen."""
+    from docx import Document
+    from medupdate import docx_tools
+    for src in ("Fazit der Autoren: A.", "**Schlussfolgerung der Autoren:** A.", "Schlussfolgerungen der Autoren: A.",
+                "Schlussfolgerung: A."):
+        assert D.fix_labels(src) == "Schlussfolgerungen: A.", src
+    assert D.fix_labels("Schlussfolgerungen für die Praxis: B.") == "Fazit für die Praxis: B."
+    doc = Document()
+    docx_tools.render_line_with_bold_label(doc, "Schlussfolgerungen: A.")
+    run = doc.paragraphs[-1].runs[0]
+    assert run.text == "Schlussfolgerungen:" and run.underline and not run.bold
+
+
+def test_space_after_label():
+    """2026-12-20: Selten fehlte das Leerzeichen nach „Fazit für die Praxis:“."""
+    from docx import Document
+    from medupdate import docx_tools
+    assert D.fix_labels("Fazit für die Praxis:Das Ergebnis ist neu.") == "Fazit für die Praxis: Das Ergebnis ist neu."
+    doc = Document()
+    docx_tools.render_line_with_bold_label(doc, "**Fazit für die Praxis:**Das Ergebnis ist neu.")
+    assert doc.paragraphs[-1].text == "Fazit für die Praxis: Das Ergebnis ist neu."
+    docx_tools.render_line_with_bold_label(doc, "Kommentar: Gut.")
+    assert doc.paragraphs[-1].text == "Kommentar: Gut."

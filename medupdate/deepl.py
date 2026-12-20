@@ -24,7 +24,7 @@ MAX_TRIES = 3
 
 # Labels am Absatzanfang (Englisch -> Deutsch), wie im Claude-Übersetzungsauftrag
 LABELS = [
-    ("Authors' Conclusion:", "Schlussfolgerung der Autoren:"),
+    ("Authors' Conclusion:", "Schlussfolgerungen:"),
     ("Conclusion for Practice:", "Fazit für die Praxis:"),
     ("Joint Conclusion:", "Gemeinsames Fazit:"),
     ("Study:", "Studie:"),
@@ -37,8 +37,49 @@ HEADINGS = {
     "Assessment of the Linkage": "Einordnung der Verknüpfung",
     "Joint Appraisal": "Gemeinsame Würdigung",
     "Critical Appraisal": "Kritische Würdigung",
+    "Joint Conclusion": "Gemeinsames Fazit",
 }
-_PUB_LABEL = re.compile(r"^Publication (\d+):\s*")
+_PUB_LABEL = re.compile(r"^Publication (\d+):\s*", re.I)
+# Markdown-Sternchen um ein Label ("**Comment:**", "**Comment**:")
+_MD_LABEL = re.compile(r"^\*{1,2}\s*([^*:\n]{2,60}?)\s*(?:\*{1,2}\s*:|:\s*\*{1,2})\s*")
+
+# Deutsche Labels, die DeepL statt der festen Begriffe der Autorin wählt (Rückmeldung 2026-12-20:
+# „Anmerkungen“, „Schlussfolgerung für die klinische Praxis“) -> feste Begriffe, damit Fettdruck und
+# grauer Kasten greifen. Auch für schon übersetzte Fassungen (fix_labels).
+_DE_FIX = [
+    (re.compile(r"^(?:Anmerkung(?:en)?|Kommentare?|Bemerkung(?:en)?|Diskussion)\s*:", re.I), "Kommentar:"),
+    (re.compile(r"^(?:Schlussfolgerung(?:en)?|Fazit|Konsequenz(?:en)?|Folgerung(?:en)?)\s+für\s+die\s+"
+                r"(?:klinische\s+)?Praxis\s*:", re.I), "Fazit für die Praxis:"),
+    (re.compile(r"^(?:Schlussfolgerung(?:en)?|Fazit|Folgerung(?:en)?)\s+der\s+(?:Autoren|Autorinnen|Verfasser)"
+                r"\s*:", re.I), "Schlussfolgerungen:"),
+    # Wunsch der Autorin 2026-12-20: „Schlussfolgerungen“ statt „Fazit/Schlussfolgerung der Autoren“
+    (re.compile(r"^Schlussfolgerung\s*:", re.I), "Schlussfolgerungen:"),
+    (re.compile(r"^(?:Gemeinsame\s+Schlussfolgerung(?:en)?|Gemeinsames\s+Fazit)\s*:?", re.I), "Gemeinsames Fazit:"),
+    (re.compile(r"^Ergebnis\s*:", re.I), "Ergebnisse:"),
+]
+
+
+def fix_labels(text: str) -> str:
+    """Setzt am Absatzanfang die festen deutschen Labels ein (Markdown-Sternchen werden entfernt)."""
+    out = []
+    for line in (text or "").split("\n"):
+        s = line.strip()
+        m = _MD_LABEL.match(s)
+        if m:
+            s = m.group(1).strip() + ": " + s[m.end():]
+        for rx, label in _DE_FIX:
+            m = rx.match(s)
+            if m:
+                s = (label + " " + s[m.end():].lstrip(" :")).rstrip()
+                break
+        # fehlendes Leerzeichen nach einem festen Label ergänzen
+        for label in ("Studie:", "Ergebnisse:", "Schlussfolgerungen:", "Schlussfolgerung der Autoren:",
+                      "Kommentar:", "Fazit für die Praxis:", "Gemeinsames Fazit:"):
+            if s.startswith(label) and len(s) > len(label) and not s[len(label)].isspace():
+                s = label + " " + s[len(label):]
+                break
+        out.append(s if s != line.strip() else line)
+    return "\n".join(out)
 
 # Hinweise an DeepL (je höchstens 300 Zeichen, höchstens 10): die Sprachregeln der Autorin, soweit eine
 # Übersetzung sie umsetzen kann
@@ -182,8 +223,11 @@ def translate_structured(text: str, key: str | None = None) -> str:
         if stripped in HEADINGS or stripped.rstrip(":") in HEADINGS:
             continue
         head, rest = "", stripped
+        m = _MD_LABEL.match(rest)
+        if m:  # "**Comment:** …" -> "Comment: …"
+            rest = m.group(1).strip() + ": " + rest[m.end():]
         for en, de in LABELS:
-            if rest.startswith(en):
+            if rest.lower().startswith(en.lower()):
                 head, rest = de + " ", rest[len(en):].lstrip()
                 break
         else:
@@ -203,4 +247,4 @@ def translate_structured(text: str, key: str | None = None) -> str:
         s = line.strip()
         if s in HEADINGS or s.rstrip(":") in HEADINGS:
             lines[i] = HEADINGS[s.rstrip(":")] + (":" if s.endswith(":") else "")
-    return "\n".join(lines).strip()
+    return fix_labels("\n".join(lines).strip())

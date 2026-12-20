@@ -456,7 +456,7 @@ Deutsche, präzise und fachsprachlich korrekt, in einem sachlich-akademischen St
 Autorin in einem deutschsprachigen Fortbildungshandbuch schreibt.
 
 Labels am Absatzanfang exakt so übersetzen: "Study:" -> "Studie:", "Results:" -> "Ergebnisse:", \
-"Authors' Conclusion:" -> "Schlussfolgerung der Autoren:", "Comment:" -> "Kommentar:", \
+"Authors' Conclusion:" -> "Schlussfolgerungen:", "Comment:" -> "Kommentar:", \
 "Conclusion for Practice:" -> "Fazit für die Praxis:", "Overview of the Publications" -> "Übersicht der \
 Publikationen", "Publication 1:" -> "Publikation 1:" (ebenso 2, 3), "Assessment of the Linkage" -> \
 "Einordnung der Verknüpfung", "Joint Appraisal" -> "Gemeinsame Würdigung", "Critical Appraisal" -> \

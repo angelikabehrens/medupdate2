@@ -65,7 +65,7 @@ class FakeLLM:
             return SHORT
         if "gekürzte kritische Würdigung einer klinischen Studie vollständig ins" in p:
             return SHORT.replace("Study:", "Studie:").replace("Results:", "Ergebnisse:").replace(
-                "Authors' Conclusion:", "Schlussfolgerung der Autoren:").replace(
+                "Authors' Conclusion:", "Schlussfolgerungen:").replace(
                 "Conclusion for Practice:", "Fazit für die Praxis:").replace("0.80", "0,80").replace(
                 "0.70-0.90", "0,70-0,90")
         if "Einleitung der Publikation:" in p:
@@ -545,7 +545,8 @@ def test_transition_slots():
     ids, req = pipeline.transition_slots(proj, ready, "T")
     assert ids == ["a", "b", "c", "d", "f"] and req == ["a", "b", "c"]
     proj2 = {"pubs": {"x": {"short_en": "x"}, "y": {"short_en": "y"}}, "tiers": {"x": "Kurznachricht", "y": "Kurznachricht"}}
-    assert pipeline.transition_slots(proj2, [("x", "K"), ("y", "K")], "K") == (["x"], ["x"])
+    assert pipeline.transition_slots(proj2, [("x", "K"), ("y", "K")], "K") == ([], []), \
+        "keine Überleitung vor Kurznachrichten (2026-12-20)"
 
 
 def test_selection_package(monkeypatch_pubmed=True):
