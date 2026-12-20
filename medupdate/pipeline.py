@@ -2741,6 +2741,14 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
             _err(proj, f"Übersetzung {p}", res)
         else:
             proj["pubs"][p].update(res)
+    # Feste Labels („Kommentar:“, „Fazit für die Praxis:“) auch in schon vorhandenen DeepL-Fassungen
+    # (2026-12-20: DeepL schrieb „Anmerkungen“ / „Schlussfolgerung für die klinische Praxis“); kostenlos
+    for p, _ in ready:
+        d = proj["pubs"][p]
+        if d.get("short_de_by") == "deepl":
+            for k in ("short_de", "styled_de"):
+                if d.get(k):
+                    d[k] = deepl.fix_labels(d[k])
     if todo and use_deepl:
         n_claude = sum(1 for p, _ in todo if proj["pubs"][p].get("short_de_by") == "claude")
         n_chars = deepl.chars_used() - chars_before
@@ -2925,7 +2933,7 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
                     block = next(b for b in sub_blocks if p in b["_ids"])
                 d, rec = proj["pubs"][p], proj["records"].get(p, {})
                 if lang == "Deutsch":
-                    text = d.get("styled_de") or d.get("short_de") or d["short_en"]
+                    text = deepl.fix_labels(d.get("styled_de") or d.get("short_de") or d["short_en"])
                     abstract = d.get("abstract_de")
                 else:
                     text = d["short_en"]
