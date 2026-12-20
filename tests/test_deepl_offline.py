@@ -150,3 +150,29 @@ def test_bold_markdown_labels_and_wrong_german_labels(monkeypatch):
     docx_tools.render_line_with_bold_label(doc, fixed.split("\n")[1])
     p = doc.paragraphs[-1]
     assert p.runs[0].bold and p.runs[0].text == "Fazit für die Praxis:"
+
+
+def test_schlussfolgerungen_label_underlined():
+    """2026-12-20: „Authors' Conclusion“ heißt im deutschen Manuskript „Schlussfolgerungen:“, unterstrichen."""
+    from docx import Document
+    from medupdate import docx_tools
+    for src in ("Fazit der Autoren: A.", "**Schlussfolgerung der Autoren:** A.", "Schlussfolgerungen der Autoren: A.",
+                "Schlussfolgerung: A."):
+        assert D.fix_labels(src) == "Schlussfolgerungen: A.", src
+    assert D.fix_labels("Schlussfolgerungen für die Praxis: B.") == "Fazit für die Praxis: B."
+    doc = Document()
+    docx_tools.render_line_with_bold_label(doc, "Schlussfolgerungen: A.")
+    run = doc.paragraphs[-1].runs[0]
+    assert run.text == "Schlussfolgerungen:" and run.underline and not run.bold
+
+
+def test_space_after_label():
+    """2026-12-20: Selten fehlte das Leerzeichen nach „Fazit für die Praxis:“."""
+    from docx import Document
+    from medupdate import docx_tools
+    assert D.fix_labels("Fazit für die Praxis:Das Ergebnis ist neu.") == "Fazit für die Praxis: Das Ergebnis ist neu."
+    doc = Document()
+    docx_tools.render_line_with_bold_label(doc, "**Fazit für die Praxis:**Das Ergebnis ist neu.")
+    assert doc.paragraphs[-1].text == "Fazit für die Praxis: Das Ergebnis ist neu."
+    docx_tools.render_line_with_bold_label(doc, "Kommentar: Gut.")
+    assert doc.paragraphs[-1].text == "Kommentar: Gut."

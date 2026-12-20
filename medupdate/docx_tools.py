@@ -49,7 +49,7 @@ def add_field(paragraph, field_code: str):
 
 
 _SKILL_BOLD_LABELS = [
-    "Studie:", "Ergebnisse:", "Schlussfolgerung der Autoren:", "Kommentar:", "Fazit für die Praxis:",
+    "Studie:", "Ergebnisse:", "Schlussfolgerung der Autoren:", "Schlussfolgerungen:", "Kommentar:", "Fazit für die Praxis:",
     "Study:", "Results:", "Authors' Conclusion:", "Comment:", "Conclusion for Practice:",
     # Verknüpfungs-Format (Schritt 4B: gemeinsame Würdigung mehrerer Publikationen)
     "Übersicht der Publikationen", "Publikation 1:", "Publikation 2:", "Publikation 3:", "Publikation 4:", "Publikation 5:",
@@ -109,7 +109,11 @@ def render_line_with_bold_label(doc: Document, line: str, in_box: bool = False) 
             run.bold = True
         else:
             run.underline = True
-        p.add_run(clean_line[len(matched_label):])
+        rest = clean_line[len(matched_label):]
+        # Leerzeichen nach dem Label sicherstellen („Fazit für die Praxis:Das …“, Rückmeldung 2026-12-20)
+        if matched_label.endswith(":") and rest and not rest[0].isspace():
+            rest = " " + rest
+        p.add_run(rest)
     else:
         p.add_run(clean_line)
     if box:

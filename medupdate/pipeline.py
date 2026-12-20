@@ -2948,7 +2948,7 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
                 if proj["tiers"].get(p) in LONG_TIERS:
                     key_refs.extend(lit[: max(1, len(members))])
                 lines = [_strip_stray_label(l) for l in text.split("\n") if l.strip()]
-                if (transitions.get(p) or {}).get(lk):
+                if (transitions.get(p) or {}).get(lk) and proj["tiers"].get(p) != "Kurznachricht":
                     lines = prepend_transition(lines, transitions[p][lk])
                 block["pubs"].append({"title": rec.get("title", p), "rec": rec, "abstract": abstract,
                                       "recs": [proj["records"].get(m, {}) for m in members],
@@ -3638,9 +3638,13 @@ def transition_slots(proj: dict, ready: list[tuple[str, str]], tid: str) -> tupl
     kurz = [p for p in ids if proj["tiers"].get(p) == "Kurznachricht"]
     order = regular + kurz
     required = [p for p in regular if proj["pubs"][p].get("group") or proj["tiers"].get(p) in LONG_TIERS]
-    if order and order[0] not in required:
-        required.insert(0, order[0])
-    return (regular if regular else order[:1]), required
+    # Keine Überleitung vor Kurznachrichten, auch nicht, wenn ein Thema nur Kurznachrichten hat
+    # (Wunsch der Autorin 2026-12-20: kein Einleitungssatz mit Bezug auf das vorige Kapitel)
+    if not regular:
+        return [], []
+    if regular[0] not in required:
+        required.insert(0, regular[0])
+    return regular, required
 
 
 def find_transitions(llm: LLM, proj: dict, ready: list[tuple[str, str]], log) -> None:
@@ -3707,7 +3711,7 @@ def prepend_transition(lines: list[str], sentence: str) -> list[str]:
     return [sentence + " " + lines[0].strip()] + lines[1:]
 
 
-_TEXT_LABELS = ("Studie:", "Ergebnisse:", "Schlussfolgerung der Autoren:", "Kommentar:", "Fazit für die Praxis:",
+_TEXT_LABELS = ("Studie:", "Ergebnisse:", "Schlussfolgerung der Autoren:", "Schlussfolgerungen:", "Kommentar:", "Fazit für die Praxis:",
                 "Study:", "Results:", "Authors' Conclusion:", "Comment:", "Conclusion for Practice:",
                 "Übersicht der Publikationen", "Overview of the Publications", "Publikation 1", "Publication 1",
                 "Gemeinsame Würdigung", "Joint Appraisal")
@@ -3722,7 +3726,7 @@ def insert_own_ref(text: str, sentence: str) -> str:
                 if re.match(r"^\**\s*(Kommentar|Fazit für die Praxis|Comment|Conclusion for Practice)\s*:", l.strip())), None)
     if idx is not None:
         j = max((i for i in range(idx) if lines[i].strip()), default=None)
-        abstract_label = re.compile(r"^\**\s*(Studie|Ergebnisse|Schlussfolgerung der Autoren|Study|Results|"
+        abstract_label = re.compile(r"^\**\s*(Studie|Ergebnisse|Schlussfolgerung der Autoren|Schlussfolgerungen|Study|Results|"
                                     r"Authors'? Conclusion)\s*:", re.IGNORECASE)
         if j is not None and not abstract_label.match(lines[j].strip()):
             lines[j] = lines[j].rstrip() + " " + sentence

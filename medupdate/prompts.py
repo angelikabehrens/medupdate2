@@ -779,7 +779,7 @@ KEIN persönlicher Kommentar: keine Ich-Aussagen, keine subjektiven Erfahrungsbe
     elif tier in ("1,5 Seiten (Lang)", "1 Seite (Lang)"):
         aufbau = f"""Aufbau in vier Blöcken:
 1. Abstract-Block (ca. 25%): wie bei "1 Seite" (fette Labels "Studie:", "Ergebnisse:", \
-"Schlussfolgerung der Autoren:").
+"Schlussfolgerungen:").
 2. Würdigung (ca. 52%): Fließtext ohne Zwischenüberschriften, 3-4 Absätze: Neuheit (~8%), Validität \
 (~24%), Einordnung mit bisheriger Evidenz/Leitlinien (~10%), Bedeutung für die Praxis (~10%).
 3. "{kommentar_label}:" (ca. 12%): klinisch begründete Einschätzung in den vier Bausteinen \

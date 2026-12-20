@@ -24,7 +24,7 @@ MAX_TRIES = 3
 
 # Labels am Absatzanfang (Englisch -> Deutsch), wie im Claude-Übersetzungsauftrag
 LABELS = [
-    ("Authors' Conclusion:", "Schlussfolgerung der Autoren:"),
+    ("Authors' Conclusion:", "Schlussfolgerungen:"),
     ("Conclusion for Practice:", "Fazit für die Praxis:"),
     ("Joint Conclusion:", "Gemeinsames Fazit:"),
     ("Study:", "Studie:"),
@@ -51,7 +51,9 @@ _DE_FIX = [
     (re.compile(r"^(?:Schlussfolgerung(?:en)?|Fazit|Konsequenz(?:en)?|Folgerung(?:en)?)\s+für\s+die\s+"
                 r"(?:klinische\s+)?Praxis\s*:", re.I), "Fazit für die Praxis:"),
     (re.compile(r"^(?:Schlussfolgerung(?:en)?|Fazit|Folgerung(?:en)?)\s+der\s+(?:Autoren|Autorinnen|Verfasser)"
-                r"\s*:", re.I), "Schlussfolgerung der Autoren:"),
+                r"\s*:", re.I), "Schlussfolgerungen:"),
+    # Wunsch der Autorin 2026-12-20: „Schlussfolgerungen“ statt „Fazit/Schlussfolgerung der Autoren“
+    (re.compile(r"^Schlussfolgerung\s*:", re.I), "Schlussfolgerungen:"),
     (re.compile(r"^(?:Gemeinsame\s+Schlussfolgerung(?:en)?|Gemeinsames\s+Fazit)\s*:?", re.I), "Gemeinsames Fazit:"),
     (re.compile(r"^Ergebnis\s*:", re.I), "Ergebnisse:"),
 ]
@@ -69,6 +71,12 @@ def fix_labels(text: str) -> str:
             m = rx.match(s)
             if m:
                 s = (label + " " + s[m.end():].lstrip(" :")).rstrip()
+                break
+        # fehlendes Leerzeichen nach einem festen Label ergänzen
+        for label in ("Studie:", "Ergebnisse:", "Schlussfolgerungen:", "Schlussfolgerung der Autoren:",
+                      "Kommentar:", "Fazit für die Praxis:", "Gemeinsames Fazit:"):
+            if s.startswith(label) and len(s) > len(label) and not s[len(label)].isspace():
+                s = label + " " + s[len(label):]
                 break
         out.append(s if s != line.strip() else line)
     return "\n".join(out)
