@@ -2985,8 +2985,9 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
                     "punkt": f"Highlights {hl_year} (Seite 1, vor dem Inhaltsverzeichnis)",
                     "status": "✅" if n_hl else "⚠️",
                     "begruendung": (f"{n_hl} Highlights aus Studien mit Praxisänderung im Fazit." if n_hl else
-                                    "Keine Studie nennt im Fazit eine Änderung in Diagnostik oder Therapie; "
-                                    "die Seite entfällt.")}]
+                                    "Keine Studie erfüllt die Bedingungen (Praxisänderung im Fazit, Qualität ab "
+                                    f"{HL.MIN_QUALITY}, prospektives kontrolliertes Design, Diagnostikstudie oder "
+                                    "Metaanalyse); die Seite entfällt.")}]
             except AccountError:
                 raise
             except Exception as ex:
@@ -3005,7 +3006,7 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
 def _highlight_quality(proj: dict, ready: list) -> dict:
     """Qualitätsbewertung aus der Literaturauswahl je Manuskripttitel (Originaltitel bzw. deutscher/englischer
     Titel der gemeinsamen Würdigung) als Hinweis für die Reihenfolge der Highlights."""
-    out: dict[str, str] = {}
+    out: dict[str, dict] = {}
     for p, tid in ready:
         d = proj["pubs"].get(p, {})
         members = d.get("group") or [p]
@@ -3025,7 +3026,7 @@ def _highlight_quality(proj: dict, ready: list) -> dict:
         titles = [proj["records"].get(p, {}).get("title", p), d.get("title_de"), d.get("title_en")]
         for t in titles:
             if t:
-                out[HL.norm_title(t)] = label
+                out[HL.norm_title(t)] = {"q": float(q), "design": best.get("study_design") or "", "label": label}
     return out
 
 

@@ -95,11 +95,11 @@ def test_collect_only_with_fazit():
 def test_page_without_template_and_cache_and_english():
     cache, shared, llm = {}, {}, FakeLLM()
     _, final = formal.run_formal_check(_raw(), None, None)
-    out, n = highlights.build(final, llm, "Deutsch", 2027, {highlights.norm_title("COBRRA trial"): "Qualität 90/100"},
+    out, n = highlights.build(final, llm, "Deutsch", 2027, {highlights.norm_title("COBRRA trial"): {"q": 90.0, "design": "RCT", "label": "Qualität 90/100"}},
                               cache, shared, font="Arial")
     assert n == 2 and llm.calls == 1 and "Qualität 90/100" in llm.prompt and "Registry" not in llm.prompt
     _check(out)
-    highlights.build(final, llm, "Deutsch", 2027, {highlights.norm_title("COBRRA trial"): "Qualität 90/100"},
+    highlights.build(final, llm, "Deutsch", 2027, {highlights.norm_title("COBRRA trial"): {"q": 90.0, "design": "RCT", "label": "Qualität 90/100"}},
                      cache, {})
     assert llm.calls == 1, "unverändertes Manuskript: kein neuer KI-Aufruf"
     _, final_en = formal.run_formal_check(_raw("Englisch"), None, None, lang="Englisch")
@@ -126,6 +126,33 @@ def test_no_practice_change_no_page():
     _, final = formal.run_formal_check(_raw(), None, None)
     out, n = highlights.build(final, NoneLLM(), "Deutsch", 2027, {}, {}, {})
     assert n == 0 and out == final
+
+
+def test_stop_rule_quality_and_design():
+    """Stopp-Regel (2026-12-21): Qualität ab 60 und prospektives kontrolliertes Design, Diagnostikstudie oder
+    Metaanalyse; weniger als 5 erlaubt; ohne geeignete Studie keine Seite und kein KI-Aufruf."""
+    assert highlights.design_ok("Randomisierte kontrollierte Studie") and highlights.design_ok("Metaanalyse")
+    assert highlights.design_ok("prospektive diagnostische Genauigkeitsstudie")
+    assert not highlights.design_ok("retrospektive Registeranalyse") and not highlights.design_ok("Leitlinie")
+    _, final = formal.run_formal_check(_raw(), None, None)
+    q = {highlights.norm_title("COBRRA trial"): {"q": 90.0, "design": "RCT", "label": "Qualität 90/100"},
+         highlights.norm_title("HI-PEITHO trial"): {"q": 55.0, "design": "RCT", "label": "Qualität 55/100"}}
+
+    class OneLLM(FakeLLM):
+        def json(self, prompt, schema, **kw):
+            self.calls += 1
+            self.prompt = prompt
+            return {"highlights": [{"nrs": [1], "de": "HI-PEITHO.", "en": "x"},
+                                   {"nrs": [2], "de": "COBRRA.", "en": "y"}]}
+    llm = OneLLM()
+    out, n = highlights.build(final, llm, "Deutsch", 2027, q, {}, {})
+    assert n == 1 and "HI-PEITHO" not in llm.prompt.split("Studien:\n", 1)[1], "Qualität 55 fällt weg"
+    texts = [p.text for p in Document(io.BytesIO(out)).paragraphs]
+    assert "1\tCOBRRA." in texts and not any(t.startswith("2\t") for t in texts[:12])
+    q[highlights.norm_title("COBRRA trial")]["design"] = "retrospektive Registeranalyse"
+    llm2 = OneLLM()
+    out2, n2 = highlights.build(final, llm2, "Deutsch", 2027, q, {}, {})
+    assert n2 == 0 and llm2.calls == 0 and out2 == final
 
 
 def test_default_year():

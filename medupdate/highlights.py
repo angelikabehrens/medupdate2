@@ -30,7 +30,7 @@ from docx.shared import Pt
 
 from .config import MODEL_MAIN
 
-HL_VERSION = 1
+HL_VERSION = 2  # 2: Stopp-Regel Qualität/Design
 MIN_ITEMS, MAX_ITEMS = 3, 5
 HEADING = {"Deutsch": ("Highlights {year} –", "Was sich in Diagnostik und Therapie ändert"),
            "Englisch": ("Highlights {year} –", "What changes in diagnosis and therapy")}
@@ -105,12 +105,52 @@ def _content_key(studies: list[dict], year: int) -> str:
     return hashlib.sha256(f"{HL_VERSION}|{year}|{raw}".encode()).hexdigest()[:20]
 
 
-def select(studies: list[dict], llm) -> list[dict]:
-    """KI-Auswahl: [{"nrs": [Studiennummer(n), 1-basiert], "de": Satz, "en": Satz}] in Qualitätsreihenfolge."""
+# Stopp-Regel (Angelika 2026-12-21): Highlight nur bei Praxisänderung im Fazit UND Qualitätswert der App
+# (Evidenz minus Verzerrungsrisiko, 0–100) von mindestens MIN_QUALITY UND passendem Design: prospektive
+# kontrollierte Studie, prospektive Diagnostikstudie oder Metaanalyse; keine Register, retrospektiven
+# Analysen, Fallserien, Querschnittsstudien, Leitlinien oder narrativen Übersichten. Höchstens MAX_ITEMS,
+# weniger erlaubt; ohne geeignete Studie entfällt die Seite.
+MIN_QUALITY = 60
+_BAD_DESIGN = ("retrospe", "regist", "fallserie", "case series", "case report", "fallbericht", "querschnitt",
+               "cross-sectional", "cross sectional", "leitlinie", "guideline", "konsens", "consensus", "narrativ",
+               "post hoc", "post-hoc", "sekundäranalyse", "secondary analysis", "ökonom", "cost-effect", "kosten",
+               "nicht eindeutig")
+_GOOD_DESIGN = ("meta", "systemat", "random", "rct", "kontrolliert", "controlled", "prospe", "diagnost",
+                "phase iii", "phase 3", "trial", "studie mit kontrollgruppe")
+
+
+def design_ok(design: str) -> bool:
+    d = (design or "").lower()
+    if not d:
+        return True  # unbekannt: die KI prüft das Design anhand von Auszug und Fazit
+    if any(b in d for b in _BAD_DESIGN) and not ("meta" in d and "regist" not in d):
+        return False
+    return any(g in d for g in _GOOD_DESIGN)
+
+
+def eligible(s: dict) -> bool:
+    """Erfüllt die Studie die Stopp-Regel nach Qualitätswert und Design (soweit aus Schritt 1 bekannt)?"""
+    info = s.get("quality")
+    if not isinstance(info, dict):
+        return True
+    q = info.get("q")
+    if q is not None and q < MIN_QUALITY:
+        return False
+    return design_ok(info.get("design", ""))
+
+
+def select(studies: list[dict], llm, allowed: set[int] | None = None) -> list[dict]:
+    """KI-Auswahl: [{"nrs": [Studiennummer(n), 1-basiert], "de": Satz, "en": Satz}] in Qualitätsreihenfolge.
+    allowed: Nummern der Studien, die die Stopp-Regel erfüllen (nur diese gehen an die KI)."""
+    allowed = set(range(1, len(studies) + 1)) if allowed is None else allowed
     blocks = []
     for n, s in enumerate(studies, start=1):
+        if n not in allowed:
+            continue
+        q = s.get("quality")
+        label = q.get("label") if isinstance(q, dict) else q
         blocks.append(f"[{n}] {s['title']}\nQuelle: {s['citation']}\n"
-                      + (f"Bewertung aus der Literaturauswahl: {s['quality']}\n" if s.get("quality") else "")
+                      + (f"Bewertung aus der Literaturauswahl: {label}\n" if label else "")
                       + f"Auszug: {s['excerpt']}\n{s['fazit']}")
     prompt = f"""Du stellst für ein medizinisches Fortbildungskapitel (Handbuch, Jahresupdate) die Seite \
 „Highlights – Was sich in Diagnostik und Therapie ändert“ zusammen. Unten stehen alle ausführlich gewürdigten \
@@ -120,8 +160,13 @@ Aufgabe:
 1. Nimm nur Studien, deren Fazit für die Praxis eine Änderung in Diagnostik oder Therapie nennt (auch eine \
 Änderung für eine klar umrissene Patientengruppe). Studien mit „keine Änderung der Praxis“ oder nur \
 „weitere Studien nötig“ kommen nicht in Frage.
-2. Wähle {MIN_ITEMS} bis {MAX_ITEMS} Highlights, je nachdem, was das Kapitel an Neuigkeiten hergibt. Gibt es \
-weniger geeignete Studien, nimm nur diese (auch 1 oder 2; keine, wenn keine Studie eine Änderung nennt). \
+   Zudem nur methodisch solide Arbeiten (geringes oder mäßiges Verzerrungsrisiko; Qualitätswert ab \
+{MIN_QUALITY}/100, falls angegeben) mit passendem Design: prospektive kontrollierte Studie, prospektive \
+Diagnostikstudie oder Metaanalyse. Register, retrospektive Analysen, Fallserien, Querschnittsstudien, \
+Leitlinien und narrative Übersichten kommen nicht in Frage, auch wenn ihr Fazit eine Änderung nennt.
+2. Wähle höchstens {MAX_ITEMS} Highlights, je nachdem, was das Kapitel an Neuigkeiten hergibt. Es müssen \
+NICHT {MAX_ITEMS} sein: Erfüllen nur 1 oder 2 Studien die Bedingungen, nimm nur diese; keine, wenn keine \
+Studie sie erfüllt. \
 Betreffen zwei Studien dieselbe Änderung (z. B. zwei randomisierte Studien zum selben Verfahren), fasse sie \
 zu EINEM Highlight mit beiden Nummern zusammen (höchstens 2 Nummern).
 3. Reihenfolge: die beste Studie zuerst, dann absteigend nach Studienqualität (Design, Größe, Robustheit \
@@ -143,7 +188,7 @@ Studien:
     out = []
     used: set[int] = set()
     for h in res.get("highlights", []):
-        nrs = [n for n in dict.fromkeys(h.get("nrs") or []) if 1 <= n <= len(studies) and n not in used][:2]
+        nrs = [n for n in dict.fromkeys(h.get("nrs") or []) if n in allowed and n not in used][:2]
         if not nrs or not (h.get("de") or "").strip():
             continue
         used.update(nrs)
@@ -389,7 +434,8 @@ def add_highlights_page(docx_bytes: bytes, items: list[dict], studies_key: list[
 def build(docx_bytes: bytes, llm, lang: str, year: int, quality: dict | None = None, cache: dict | None = None,
           shared: dict | None = None, font: str | None = None) -> tuple[bytes, int]:
     """Wählt die Highlights (deutscher Durchgang; der englische übernimmt sie über shared) und setzt die Seite.
-    quality: {norm_title(Titel): "Qualität 85/100 · RCT"} aus der Literaturauswahl. Rückgabe: (Datei, Anzahl)."""
+    quality: {norm_title(Titel): {"q": 85.0, "design": "RCT", "label": "Qualität 85/100 · RCT"}} aus der
+    Literaturauswahl. Rückgabe: (Datei, Anzahl)."""
     doc = Document(io.BytesIO(docx_bytes))
     studies = collect_studies(doc)
     if not studies:
@@ -406,7 +452,8 @@ def build(docx_bytes: bytes, llm, lang: str, year: int, quality: dict | None = N
         if cache is not None and key in cache:
             items = cache[key]
         else:
-            items = select(studies, llm)
+            allowed = {n for n, s in enumerate(studies, start=1) if eligible(s)}
+            items = select(studies, llm, allowed) if allowed else []
             if cache is not None:
                 cache[key] = items
         if shared is not None:
