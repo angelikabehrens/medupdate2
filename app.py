@@ -1104,6 +1104,18 @@ if any("recommended" in t for t in proj["topics"].values()):
                                                  "vergleichenden Würdigung zusammengeführt.")
         opt_own = st.checkbox("Inhaltliche Rückbezüge auf meine früheren Manuskripte (höchstens 2, nur wo sinnvoll)",
                               value=True, help="Nur wenn eigene Manuskripte hochgeladen sind. Ein zusätzlicher KI-Aufruf.")
+        h1, h2 = st.columns([3, 1])
+        opt_hl = h1.checkbox(
+            "Highlights-Seite: Seite 1 mit Kapitelthema und „Highlights – Was sich in Diagnostik und Therapie "
+            "ändert“, Inhaltsverzeichnis auf Seite 2", value=bool(proj.get("highlights_page")),
+            help="3–5 Kernaussagen in je einem Satz aus den Studien, deren Fazit für die Praxis eine Änderung in "
+                 "Diagnostik oder Therapie nennt – beste Studie zuerst, dann absteigend nach Qualität –, jeweils "
+                 "mit Quelle und „weiterlesen auf Seite …“. Die Seitenzahlen sind Word-Querverweise: Word fragt "
+                 "beim Öffnen, ob die Felder aktualisiert werden sollen – mit „Ja“ stimmen die Seiten. Ein "
+                 "KI-Aufruf (ca. 0,05–0,10 USD), bei unverändertem Manuskript kostenlos.")
+        opt_hl_year = h2.number_input("Jahr der Highlights", min_value=2020, max_value=2100, step=1,
+                                      value=int(proj.get("highlights_year") or pipeline.HL.default_year(
+                                          (proj.get("template") or {}).get("bytes"))))
         _cmp = proj.get("compact_opts") or {}
         k1, k2 = st.columns(2)
         opt_cstats = k1.checkbox("Statistik kompakt: nur die wesentlichen Punkte", value=bool(_cmp.get("stats")),
@@ -1168,13 +1180,15 @@ if any("recommended" in t for t in proj["topics"].values()):
     if go2 and ready:
         proj["compact_opts"] = {"stats": bool(opt_cstats), "comment": bool(opt_ccomm)}
         proj["batch_step2"], proj["lean_news"] = bool(opt_batch), bool(opt_lean)
+        proj["highlights_page"], proj["highlights_year"] = bool(opt_hl), int(opt_hl_year)
         llm = get_llm(float(opt_budget))
         if llm:
             run_with_status("Manuskript wird erstellt", lambda log: pipeline.run_manuscript(llm, proj, log, {
                 "sota": False, "transitions": opt_trans, "style": opt_style, "trial": opt_trial,
                 "trial_topic": opt_trial_topic, "own_refs": opt_own, "joint": opt_joint,
                 "reshorten": opt_reshorten, "compact_stats": opt_cstats, "compact_comment": opt_ccomm,
-                "batch": bool(opt_batch), "lean_news": bool(opt_lean), "deepl_redo": bool(opt_deepl_redo)}), llm)
+                "batch": bool(opt_batch), "lean_news": bool(opt_lean), "deepl_redo": bool(opt_deepl_redo),
+                "highlights": bool(opt_hl), "highlights_year": int(opt_hl_year)}), llm)
 
     # 2c. Vergleich für die schlanke Würdigung (Entscheidungshilfe, bevor der Schalter oben genutzt wird)
     with st.expander("🧪 Vergleich: Kurznachricht aus vollständiger und aus schlanker Würdigung",

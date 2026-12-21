@@ -19,6 +19,7 @@ from datetime import date, datetime, timezone
 from . import deepl
 from . import appraisal as A
 from . import guidelines as G
+from . import highlights as HL
 from . import intake, prior, pubmed, recommend
 from . import prompts_new as P
 from .citations import (
@@ -2899,6 +2900,10 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
             except Exception as ex:
                 _err(proj, "Schlagwort-Überschriften", ex)
                 kw[tid] = [("Weitere Publikationen", "Further publications", ids)]
+    hl_on = bool(options.get("highlights"))
+    hl_year = int(options.get("highlights_year") or HL.default_year(template))
+    hl_shared: dict = {}
+    hl_quality = _highlight_quality(proj, ready) if hl_on else {}
     for lang in ("Deutsch", "Englisch"):
         blocks = []
         key_refs = []  # Hauptquellen der ausführlich gewürdigten Publikationen: fett im Literaturverzeichnis
@@ -2971,6 +2976,21 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
         except Exception as ex:
             _err(proj, f"Formale Prüfung {key}", ex)
             befunde, final = [], raw
+        if hl_on:
+            # Highlights-Seite vor dem Inhaltsverzeichnis (Häkchen in Schritt 2, Angelika 2026-12-21)
+            try:
+                final, n_hl = HL.build(final, llm, lang, hl_year, hl_quality, build_cache.setdefault("highlights", {}),
+                                       hl_shared, font=None if template else "Arial")
+                befunde = list(befunde) + [{
+                    "punkt": f"Highlights {hl_year} (Seite 1, vor dem Inhaltsverzeichnis)",
+                    "status": "✅" if n_hl else "⚠️",
+                    "begruendung": (f"{n_hl} Highlights aus Studien mit Praxisänderung im Fazit." if n_hl else
+                                    "Keine Studie nennt im Fazit eine Änderung in Diagnostik oder Therapie; "
+                                    "die Seite entfällt.")}]
+            except AccountError:
+                raise
+            except Exception as ex:
+                _err(proj, f"Highlights {key}", ex)
         proj["outputs"][f"manuskript_{key}"] = final
         proj["outputs"]["created"] = datetime.now(timezone.utc).isoformat(timespec="minutes")
         proj["outputs"]["version"] = APP_VERSION
@@ -2980,6 +3000,33 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
             proj["outputs"]["befunde"] = befunde
             proj["outputs"]["pruefprotokoll"] = build_pruefprotokoll_docx(befunde)
     log("Fertig.")
+
+
+def _highlight_quality(proj: dict, ready: list) -> dict:
+    """Qualitätsbewertung aus der Literaturauswahl je Manuskripttitel (Originaltitel bzw. deutscher/englischer
+    Titel der gemeinsamen Würdigung) als Hinweis für die Reihenfolge der Highlights."""
+    out: dict[str, str] = {}
+    for p, tid in ready:
+        d = proj["pubs"].get(p, {})
+        members = d.get("group") or [p]
+        best = None
+        for m in members:
+            it = (proj["topics"].get(tid, {}).get("ranking") or {}).get(m)
+            if not it:
+                it = next((t.get("ranking", {}).get(m) for t in proj["topics"].values()
+                           if (t.get("ranking") or {}).get(m)), None)
+            if it and (best is None or it.get("quality", 0) > best.get("quality", 0)):
+                best = it
+        if not best:
+            continue
+        q = best.get("quality", recommend.quality(best))
+        label = f"Qualität {q:.0f}/100" + (f" · {best['study_design']}" if best.get("study_design") else "") \
+            + (f" · Länge {proj['tiers'][p]}" if (proj.get("tiers") or {}).get(p) else "")
+        titles = [proj["records"].get(p, {}).get("title", p), d.get("title_de"), d.get("title_en")]
+        for t in titles:
+            if t:
+                out[HL.norm_title(t)] = label
+    return out
 
 
 _STRAY_LABEL = re.compile(r"^\s*(\*\*)?(State of the Art|Stand der Forschung|Hintergrund|Background)\s*:\s*(\*\*)?\s*",

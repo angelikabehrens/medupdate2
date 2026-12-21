@@ -84,6 +84,7 @@ STEP_NAMES = {
     "formal._fix_spelling_batch": "Rechtschreibprüfung",
     "formal.run_formal_check_ai": "Formale Prüfung",
     "abbreviations.explain": "Formale Prüfung",  # Abkürzungsverzeichnis
+    "highlights.select": "Formale Prüfung",  # Highlights-Seite
 }
 OTHER_STEP = "Sonstiges"
 
