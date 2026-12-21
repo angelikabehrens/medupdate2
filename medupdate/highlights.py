@@ -10,9 +10,10 @@ Studie zuerst, dann absteigend nach Qualität. Eine KI-Anfrage (MODEL_MAIN, ≈0
 Durchgang schreibt die Sätze deutsch und englisch; das englische Manuskript übernimmt dieselbe Auswahl.
 Ein unverändertes Manuskript wird aus dem Zwischenspeicher bedient (kostenlos).
 
-Seitenzahl: Word-Querverweis (Textmarke an der Studienüberschrift + Feld PAGEREF). Word berechnet die Seite
-beim Öffnen (Feldaktualisierung ist im Dokument eingeschaltet) und beim Drucken; bis dahin steht eine
-geschätzte Seitenzahl im Feld."""
+Seitenzahl: Word-Querverweis (Textmarke an der Studienüberschrift + Feld PAGEREF). Angezeigt wird die mit
+LibreOffice ermittelte Seite (falls auf dem Server installiert), sonst eine Schätzung; Word aktualisiert das Feld
+beim Drucken oder mit „Alles markieren“ + F9. Keine Feldaktualisierung beim Öffnen: Word setzte dabei alle
+Verweise auf Seite 1 (Rückmeldung 2026-12-21)."""
 
 from __future__ import annotations
 
@@ -38,7 +39,8 @@ READ_ON = {"Deutsch": "weiterlesen auf Seite", "Englisch": "read more on page"}
 _FAZIT = ("fazit für die praxis", "gemeinsames fazit", "conclusion for practice", "joint conclusion")
 _LIT_TITLES = ("literatur", "references")
 _TITLE_STYLES = ("StandardTitle2", "Heading 2")
-WORDS_PER_PAGE = 380  # nur für die vorläufige Seitenzahl bis zur Feldaktualisierung in Word
+CHARS_PER_PAGE = 3250  # Schätzung der Seitenzahl, wenn LibreOffice auf dem Server fehlt
+FRONT_LINES_PER_PAGE = 40
 BOOKMARK_PREFIX = "_Highlight"
 
 
@@ -191,27 +193,78 @@ def _field(p, instr: str, cached: str, italic: bool = True) -> None:
             r.append(t)
 
 
-def _update_fields_on_open(doc: Document) -> None:
-    settings = doc.settings.element
-    el = settings.find(qn("w:updateFields"))
-    if el is None:
-        el = OxmlElement("w:updateFields")
-        settings.append(el)
-    el.set(qn("w:val"), "true")
-
-
 def _estimated_pages(doc: Document, targets: list) -> dict:
-    """Vorläufige Seitenzahl je Titelabsatz: Seite 1 Highlights, Seite 2 Inhaltsverzeichnis, dann Wörter /
-    WORDS_PER_PAGE (harte Seitenumbrüche zählen)."""
+    """Seitenzahl je Titelabsatz ohne Word: Seite 1 Highlights, dann die Titelseite mit Inhaltsverzeichnis und
+    Interessenkonflikten (bei langem Verzeichnis eine Seite mehr), danach etwa CHARS_PER_PAGE Zeichen je Seite
+    (abgeglichen an zwei Handbuchmanuskripten, Abweichung höchstens etwa eine Seite). Harte Seitenumbrüche
+    zählen."""
     want = {id(p._p): None for p in targets}
-    page, words = 1, 0
+    page, chars, breaks, front_lines = 1, 0, 0, 0
     for p in doc.paragraphs:
         if any(br.get(qn("w:type")) == "page" for br in p._p.iter(qn("w:br"))) or p.paragraph_format.page_break_before:
-            page, words = page + 1, 0
+            breaks += 1
+            if breaks == 2 and front_lines > FRONT_LINES_PER_PAGE:
+                page += 1  # Inhaltsverzeichnis und Interessenkonflikte passen nicht auf eine Seite
+            page, chars = page + 1, 0
+            continue
+        if breaks == 1:
+            front_lines += max(1, -(-len(p.text) // 70))
         if id(p._p) in want and want[id(p._p)] is None:
-            want[id(p._p)] = page + words // WORDS_PER_PAGE
-        words += len(p.text.split())
+            want[id(p._p)] = page + int(chars / CHARS_PER_PAGE + 0.25)
+        chars += len(p.text)
     return want
+
+
+def exact_pages(docx_bytes: bytes, names: list[str]) -> dict:
+    """Genaue Seitenzahlen der Textmarken über LibreOffice (falls auf dem Server installiert): PDF erzeugen und
+    die Seite der jeweiligen Studienüberschrift suchen. Ohne LibreOffice: leeres Ergebnis."""
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    exe = shutil.which("soffice") or shutil.which("libreoffice")
+    if not exe or not names:
+        return {}
+    try:
+        import fitz  # pymupdf
+        doc = Document(io.BytesIO(docx_bytes))
+        heads = {}
+        for p in doc.paragraphs:
+            for b in p._p.iter(qn("w:bookmarkStart")):
+                if b.get(qn("w:name")) in names:
+                    heads[b.get(qn("w:name"))] = " ".join(p.text.split())[:50]
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "m.docx"
+            src.write_bytes(docx_bytes)
+            subprocess.run([exe, "--headless", "--convert-to", "pdf", "--outdir", tmp, str(src)],
+                           capture_output=True, timeout=180, check=False)
+            pdf = fitz.open(str(Path(tmp) / "m.pdf"))
+            texts = [" ".join(pg.get_text().split()) for pg in pdf]
+        out = {}
+        for name, head in heads.items():
+            hits = [i + 1 for i, t in enumerate(texts) if head and head in t]
+            if len(hits) >= 1:
+                out[name] = hits[0] if hits[0] > 1 else (hits[1] if len(hits) > 1 else hits[0])
+        return out
+    except Exception:  # noqa: BLE001 – dann bleibt die Schätzung
+        return {}
+
+
+def _set_field_results(doc: Document, values: dict) -> None:
+    """Angezeigten Wert der PAGEREF-Felder setzen ({Textmarke: Seite})."""
+    for p in doc.paragraphs[:80]:
+        name, state = None, None
+        for r in p._p.iter(qn("w:r")):
+            it = r.find(qn("w:instrText"))
+            if it is not None and "PAGEREF" in (it.text or ""):
+                name = it.text.split()[1]
+            fc = r.find(qn("w:fldChar"))
+            if fc is not None:
+                state = fc.get(qn("w:fldCharType"))
+                continue
+            t = r.find(qn("w:t"))
+            if state == "separate" and name in values and t is not None:
+                t.text = str(values[name])
 
 
 def _chapter_title_para(doc: Document):
@@ -323,9 +376,13 @@ def add_highlights_page(docx_bytes: bytes, items: list[dict], studies_key: list[
         for p in [h, th, *entries]:
             for run in p.runs:
                 run.font.name = font
-    _update_fields_on_open(doc)
     buf = io.BytesIO()
     doc.save(buf)
+    exact = exact_pages(buf.getvalue(), [n for n, _ in bm_names])
+    if exact:
+        _set_field_results(doc, exact)
+        buf = io.BytesIO()
+        doc.save(buf)
     return buf.getvalue()
 
 

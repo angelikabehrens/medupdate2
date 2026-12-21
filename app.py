@@ -1110,8 +1110,8 @@ if any("recommended" in t for t in proj["topics"].values()):
             "ändert“, Inhaltsverzeichnis auf Seite 2", value=bool(proj.get("highlights_page")),
             help="3–5 Kernaussagen in je einem Satz aus den Studien, deren Fazit für die Praxis eine Änderung in "
                  "Diagnostik oder Therapie nennt – beste Studie zuerst, dann absteigend nach Qualität –, jeweils "
-                 "mit Quelle und „weiterlesen auf Seite …“. Die Seitenzahlen sind Word-Querverweise: Word fragt "
-                 "beim Öffnen, ob die Felder aktualisiert werden sollen – mit „Ja“ stimmen die Seiten. Ein "
+                 "mit Quelle und „weiterlesen auf Seite …“. Die Seitenzahlen sind Word-Querverweise; nach "
+                 "Änderungen am Text aktualisiert Word sie beim Drucken oder mit „Alles markieren“ und F9. Ein "
                  "KI-Aufruf (ca. 0,05–0,10 USD), bei unverändertem Manuskript kostenlos.")
         opt_hl_year = h2.number_input("Jahr der Highlights", min_value=2020, max_value=2100, step=1,
                                       value=int(proj.get("highlights_year") or pipeline.HL.default_year(

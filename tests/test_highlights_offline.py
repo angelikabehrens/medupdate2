@@ -82,8 +82,7 @@ def _check(final, lang="Deutsch"):
     assert texts[brk + 1] == ("Inhaltsverzeichnis" if lang == "Deutsch" else "Contents")
     assert texts[brk + 2] == ""
     assert any(t.startswith("14.1\t") for t in texts[brk + 2: brk + 8])
-    upd = doc.settings.element.find(qn("w:updateFields"))
-    assert upd is not None and upd.get(qn("w:val")) == "true"
+    assert doc.settings.element.find(qn("w:updateFields")) is None, "keine Feldaktualisierung beim Öffnen"
 
 
 def test_collect_only_with_fazit():
