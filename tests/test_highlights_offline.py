@@ -155,6 +155,14 @@ def test_stop_rule_quality_and_design():
     assert n2 == 0 and llm2.calls == 0 and out2 == final
 
 
+def test_negative_first_swaps_with_second():
+    a, b, c = {"negativ": True}, {"negativ": False}, {"negativ": False}
+    assert highlights.lead_positive([a, b, c]) == [b, a, c]
+    assert highlights.lead_positive([b, a]) == [b, a]
+    assert highlights.lead_positive([a, {"negativ": True}]) == [a, {"negativ": True}], "beide negativ: bleibt"
+    assert highlights.lead_positive([a]) == [a]
+
+
 def test_default_year():
     assert highlights.default_year(None, date(2026, 12, 21)) == 2027
     assert highlights.default_year(None, date(2027, 3, 1)) == 2027

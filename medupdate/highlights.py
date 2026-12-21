@@ -30,7 +30,7 @@ from docx.shared import Pt
 
 from .config import MODEL_MAIN
 
-HL_VERSION = 2  # 2: Stopp-Regel Qualität/Design
+HL_VERSION = 3  # 2: Stopp-Regel Qualität/Design, 3: negatives erstes Highlight tauscht mit dem zweiten
 MIN_ITEMS, MAX_ITEMS = 3, 5
 HEADING = {"Deutsch": ("Highlights {year} –", "Was sich in Diagnostik und Therapie ändert"),
            "Englisch": ("Highlights {year} –", "What changes in diagnosis and therapy")}
@@ -176,13 +176,16 @@ wen in Diagnostik oder Therapie ändert, mit der Einschränkung aus dem Fazit, f
 nennen, wenn vorhanden. Keine Literaturziffern, keine Autorennamen, höchstens eine Zahl, keine Statistik, \
 kein Gendern, keine Ausrufezeichen. Nichts behaupten, was nicht im Fazit oder Auszug steht.
 5. Schreibe jeden Satz auf Deutsch (de, deutsche Fachsprache) und auf Englisch (en, gleiche Aussage).
+6. "negativ": true, wenn die Kernbotschaft negativ ist (kein Nutzen, nicht mehr einsetzen, nicht überlegen, \
+Verzicht auf ein Verfahren); false, wenn sie etwas Neues empfiehlt oder einen Nutzen zeigt.
 
 Studien:
 {chr(10).join(blocks)}"""
     schema = {"type": "object", "additionalProperties": False, "required": ["highlights"], "properties": {
         "highlights": {"type": "array", "items": {"type": "object", "additionalProperties": False,
-                       "required": ["nrs", "de", "en"], "properties": {
+                       "required": ["nrs", "de", "en", "negativ"], "properties": {
                            "nrs": {"type": "array", "items": {"type": "integer"}},
+                           "negativ": {"type": "boolean"},
                            "de": {"type": "string"}, "en": {"type": "string"}}}}}}
     res = llm.json(prompt, schema, model=MODEL_MAIN, max_tokens=4000, effort="medium")
     out = []
@@ -192,10 +195,19 @@ Studien:
         if not nrs or not (h.get("de") or "").strip():
             continue
         used.update(nrs)
-        out.append({"nrs": nrs, "de": h["de"].strip(), "en": (h.get("en") or h["de"]).strip()})
+        out.append({"nrs": nrs, "de": h["de"].strip(), "en": (h.get("en") or h["de"]).strip(),
+                    "negativ": bool(h.get("negativ"))})
         if len(out) >= MAX_ITEMS:
             break
-    return out
+    return lead_positive(out)
+
+
+def lead_positive(items: list[dict]) -> list[dict]:
+    """Reihenfolge nach Qualität; ist das erste Highlight eine negative Botschaft, tauschen 1 und 2 („wir wollen
+    die Leser locken“, Angelika 2026-12-21) – nur wenn das zweite positiv ist."""
+    if len(items) >= 2 and items[0].get("negativ") and not items[1].get("negativ"):
+        items = [items[1], items[0], *items[2:]]
+    return items
 
 
 def _bookmark(p, name: str, bid: int) -> None:
