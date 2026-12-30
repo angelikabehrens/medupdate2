@@ -202,22 +202,45 @@ def unpublish_sheet(proj: dict) -> None:
         (_LIST_DIR / f"{link['token']}.html").unlink(missing_ok=True)
 
 
-def read_package(data: bytes) -> tuple[dict, dict[str, bytes]]:
-    """Liest das von der Auswahlliste gespeicherte ZIP-Paket: (auswahl.json, {Pfad im ZIP: Bytes})."""
+class _PackageFiles:
+    """Dateien eines Pakets, erst beim Zugriff aus dem ZIP gelesen. Ein 180-MB-Paket lag sonst beim Übernehmen
+    mehrfach im Arbeitsspeicher, und Streamlit Cloud startete die App neu („Connection error“, 2026-12-30)."""
+
+    def __init__(self, z: zipfile.ZipFile, names: dict[str, str]):
+        self._z, self._names = z, names
+
+    def get(self, key: str, default=None):
+        n = self._names.get(key)
+        return self._z.read(n) if n else default
+
+    def __contains__(self, key) -> bool:
+        return key in self._names
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+    def keys(self):
+        return self._names.keys()
+
+
+def read_package(data) -> tuple[dict, "_PackageFiles"]:
+    """Liest das von der Auswahlliste gespeicherte ZIP-Paket: (auswahl.json, Dateien nach Pfad im ZIP).
+    data: Bytes oder eine Datei (z.B. Streamlits UploadedFile); die Dateien werden erst bei .get() gelesen."""
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
+        z = zipfile.ZipFile(io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data)
     except zipfile.BadZipFile as ex:
         raise ValueError("Die Datei ist kein ZIP-Paket der Auswahlliste.") from ex
     names = z.namelist()
-    meta_name = next((n for n in names if n.rsplit("/", 1)[-1] == "auswahl.json"), None)
+    meta_name = next((n for n in names if n.rsplit("/", 1)[-1] == "auswahl.json" and not n.startswith("__MACOSX/")),
+                     None)
     if not meta_name:
         raise ValueError("Im Paket fehlt „auswahl.json“. Bitte das mit „Auswahl speichern“ erzeugte Paket hochladen.")
     meta = json.loads(z.read(meta_name).decode("utf-8"))
     if meta.get("format") != FORMAT:
         raise ValueError("Das Paket stammt nicht aus der Auswahlliste von MyLuo Pro.")
     prefix = meta_name[: -len("auswahl.json")]
-    files = {n[len(prefix):]: z.read(n) for n in names if n.startswith(prefix) and n != meta_name and not n.endswith("/")}
-    return meta, files
+    files = {n[len(prefix):]: n for n in names if n.startswith(prefix) and n != meta_name and not n.endswith("/")}
+    return meta, _PackageFiles(z, files)
 
 
 def _norm_chapter(s: str) -> str:

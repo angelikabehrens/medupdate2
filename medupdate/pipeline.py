@@ -2065,7 +2065,7 @@ class PackageMismatch(ValueError):
         self.match = match
 
 
-def apply_selection_package(proj: dict, data: bytes, allow_other: bool = False) -> dict:
+def apply_selection_package(proj: dict, data, allow_other: bool = False) -> dict:
     """Übernimmt das ZIP-Paket der Auswahlliste (selection_sheet): Auswahl, Reihenfolge und Unterkapitel der
     Autoren gelten als manuell festgelegt; PDFs werden bei ihrer Publikation abgelegt (mit Prüfung), Leitlinien
     dem gewählten Unterkapitel zugeordnet. Zusätzliche Publikationen gibt die Funktion zurück; sie laufen über
@@ -2141,7 +2141,7 @@ def apply_selection_package(proj: dict, data: bytes, allow_other: bool = False) 
         order = []
         for it in t.get("items", []):
             fname = it.get("file_name") or ""
-            blob = files.get(it.get("file") or "")
+            blob = files.get(it.get("file") or "") if it.get("checked") else None  # erst hier aus dem ZIP lesen
             if it.get("kind") == "extra":
                 if not (it.get("checked") and blob):
                     continue

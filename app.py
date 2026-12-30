@@ -961,7 +961,7 @@ if any("recommended" in t for t in proj["topics"].values()):
     # 2·0. Bearbeitete Auswahlliste der Autoren übernehmen
     with st.form("step2_package"):
         pkg_file = st.file_uploader("Bearbeitete Auswahlliste der Autoren (ZIP-Paket aus „Auswahl speichern“)",
-                                    type=["zip"])
+                                    type=["zip"], key=f"pkg_file_{st.session_state.get('pkg_nonce', 0)}")
         st.caption("Übernimmt Auswahl, Reihenfolge, Unterkapitel, PDFs und Leitlinien der Autoren und prüft danach "
                    "die Themenzuordnung. Die Festlegungen der Autoren ändert die KI nicht. Kosten ca. 0,2–1 USD.")
         _mm = st.session_state.get("pkg_mismatch")
@@ -975,7 +975,7 @@ if any("recommended" in t for t in proj["topics"].values()):
         if llm:
             res = None
             try:
-                res = pipeline.apply_selection_package(proj, pkg_file.getvalue(), allow_other=bool(pkg_force))
+                res = pipeline.apply_selection_package(proj, pkg_file, allow_other=bool(pkg_force))
             except pipeline.PackageMismatch as ex:
                 st.session_state["pkg_mismatch"] = {"project": proj.get("id"), **ex.match}
                 st.session_state.pop("pkg_report", None)
@@ -984,6 +984,8 @@ if any("recommended" in t for t in proj["topics"].values()):
                 st.error(str(ex))
             if res:
                 st.session_state.pop("pkg_mismatch", None)
+                # Upload-Feld leeren, damit das (oft über 100 MB große) Paket nicht weiter im Speicher liegt
+                st.session_state["pkg_nonce"] = st.session_state.get("pkg_nonce", 0) + 1
                 r = res["report"]
                 if r["other_project"]:
                     st.warning("Das Paket stammt aus der Auswahlliste eines anderen Projekts und wurde auf Ihren "

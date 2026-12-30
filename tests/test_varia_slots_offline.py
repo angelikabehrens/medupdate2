@@ -183,3 +183,17 @@ def test_package_match_same_project_and_without_id():
     assert not S.package_match(proj, {"chapter": "9 Varikose", "topics": [{"id": "T1", "items": items}]})["ok"]
     other = [{"kind": "pub", "id": f"x{i}"} for i in range(5)]
     assert not S.package_match(proj, {"chapter": "8 pAVK", "topics": [{"id": "T1", "items": other}]})["ok"]
+
+
+def test_package_read_lazily_from_file():
+    """Großes Paket (180 MB, 2026-12-30): direkt aus der Datei lesen, PDFs erst bei Bedarf; Mac-Zusatzordner
+    __MACOSX und ein umschließender Ordner stören nicht."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("__MACOSX/paket/._auswahl.json", b"junk")
+        z.writestr("paket/auswahl.json", json.dumps({"format": S.FORMAT, "version": 1, "topics": []}))
+        z.writestr("paket/dateien/001_a.pdf", b"%PDF-1")
+    buf.seek(0)
+    meta, files = S.read_package(buf)
+    assert meta["format"] == S.FORMAT and list(files.keys()) == ["dateien/001_a.pdf"]
+    assert files.get("dateien/001_a.pdf") == b"%PDF-1" and files.get("fehlt") is None and "dateien/001_a.pdf" in files
