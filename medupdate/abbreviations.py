@@ -154,7 +154,44 @@ Kandidaten:
         # Schutz vor erfundenen Einträgen: nur, was tatsächlich im Manuskript steht
         if abbr and expl and abbr not in out and occurs(body_text, abbr):
             out[abbr] = expl
-    return sorted(out.items(), key=lambda kv: sort_key(kv[0]))
+    return sorted(clean_entries(out, body_text).items(), key=lambda kv: sort_key(kv[0]))
+
+
+# Ohne KI-Kosten aussortiert (Auswertung Espinola-Klein 2026-12-31): Länder, Zeitschriften, Empfehlungsgrade
+_NEVER = {"EU", "US", "USA", "UK", "JAMA", "NEJM", "BMJ", "JACC", "Lancet", "IIa", "IIb", "I", "II", "III",
+          "Ia", "Ib", "IV"}
+
+
+def _norm_variant(a: str) -> str:
+    return a.replace("-", "").replace(" ", "").casefold()
+
+
+def clean_entries(entries: dict[str, str], body_text: str = "") -> dict[str, str]:
+    """Bereinigt das Verzeichnis: keine Länder/Zeitschriften/Empfehlungsgrade, Schreibvarianten nur einmal
+    (SGLT-2/SGLT2), und keine Bruchstücke, die nur innerhalb eines längeren Eintrags vorkommen (OUTCOME in
+    „VESALIUS-CV OUTCOME“)."""
+    out: dict[str, str] = {}
+    seen: dict[str, str] = {}
+    for abbr, expl in entries.items():
+        if abbr in _NEVER:
+            continue
+        k = _norm_variant(abbr)
+        if k in seen:
+            continue
+        seen[k] = abbr
+        out[abbr] = expl
+    if body_text:
+        for abbr in list(out):
+            longer = [o for o in out if o != abbr and len(o) > len(abbr)
+                      and re.search(rf"(?<![\w]){re.escape(abbr)}(?![\w])", o)]
+            if not longer:
+                continue
+            rest = body_text
+            for o in sorted(longer, key=len, reverse=True):
+                rest = rest.replace(o, " ")
+            if not occurs(rest, abbr):
+                del out[abbr]
+    return out
 
 
 def _no_borders(table) -> None:

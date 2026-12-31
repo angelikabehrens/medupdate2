@@ -39,13 +39,15 @@ _JOINT_RENAME = {"einordnung der verknüpfung": "Gemeinsame Würdigung",
 _JOINT_DROP = {"kritische würdigung", "critical appraisal"}
 
 
-def joint_heading(line: str) -> str:
+def joint_heading(line: str, drop_prefix: bool = False) -> str:
     """Gemeinsame Würdigung (Wunsch der Autorin, 2026-11-08): Zwischenüberschrift „Einordnung der
     Verknüpfung“ heißt „Gemeinsame Würdigung“, die Überschrift „Kritische Würdigung“ entfällt (der Text
     folgt direkt). Gilt auch für bereits gekürzte Texte, ohne neue Kosten."""
     key = re.sub(r"\*\*", "", line).strip("*: ").strip().lower()
     if key in _JOINT_DROP:
         return ""
+    if drop_prefix and (key in _JOINT_RENAME or key in ("gemeinsame würdigung", "joint appraisal")):
+        return ""  # Stilprofil der Autorin: ohne Zwischenüberschrift (2026-12-31)
     return _JOINT_RENAME.get(key, line)
 
 
@@ -57,7 +59,7 @@ def short_citation(rec: dict, lit_numbers: list[int]) -> str:
     return f"{first} et al., {rec.get('journal', '')} {rec.get('year', '')} ({nums})".strip()
 
 
-def build_docx(title: str, blocks: list[dict], lang: str) -> bytes:
+def build_docx(title: str, blocks: list[dict], lang: str, style_off=()) -> bytes:
     """blocks: [{"topic": str, "number": str (optional, z.B. "8.1.2"), "section": (Nummer, Titel) oder None
                  (nur beim ersten Thema eines neuen Hauptabschnitts), "subsection": ebenso für die
                  Ebene darunter, "level": 2 oder 3 (Gliederungsebene des Themas), "sota": {"text", "literature"} | None,
@@ -157,13 +159,13 @@ def build_docx(title: str, blocks: list[dict], lang: str) -> bytes:
             in_comment = False
             for line in pub["lines"]:
                 line = re.sub(r"^#+\s*", "", line.strip())
-                line = joint_heading(line)
+                line = joint_heading(line, "joint_prefix" in style_off)
                 if line and not re.fullmatch(r"[-*_—―]{3,}", line):
                     label = _label_of(line)
                     if label:
                         in_comment = label in _COMMENT_LABELS
                     line, bangs = tame_exclamations(line, in_comment, bangs)
-                    in_box = render_line_with_bold_label(doc, line, in_box)
+                    in_box = render_line_with_bold_label(doc, line, in_box, boxes="fazit_box" not in style_off)
             if pub.get("literature"):
                 doc.add_paragraph("")
                 lp = doc.add_paragraph()

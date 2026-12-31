@@ -450,6 +450,11 @@ unleserlich kleine Bilder sind ungeeignet. Ist kein Bild geeignet, gib index = -
 sehen ist (z.B. "Kaplan-Meier-Kurve zum Gesamtüberleben nach Behandlungsarm")."""
 
 
+def _glossary() -> str:
+    from .textfix import glossary_lines
+    return glossary_lines()
+
+
 def translate_structured_prompt(text: str) -> str:
     return f"""Übersetze die folgende gekürzte kritische Würdigung einer klinischen Studie vollständig ins \
 Deutsche, präzise und fachsprachlich korrekt, in einem sachlich-akademischen Stil, wie ihn eine erfahrene \
@@ -461,6 +466,9 @@ Labels am Absatzanfang exakt so übersetzen: "Study:" -> "Studie:", "Results:" -
 Publikationen", "Publication 1:" -> "Publikation 1:" (ebenso 2, 3), "Assessment of the Linkage" -> \
 "Einordnung der Verknüpfung", "Joint Appraisal" -> "Gemeinsame Würdigung", "Critical Appraisal" -> \
 "Kritische Würdigung", "Joint Conclusion:" -> "Gemeinsames Fazit:".
+
+Feste Fachbegriffe (immer so, auch bei Varianten im Englischen; Studiennamen bleiben unverändert):
+{_glossary()}
 
 Inhaltliche Treue hat Vorrang vor allem anderen: nichts hinzufügen, nichts weglassen; Zahlen, Effektgrößen, \
 Konfidenzintervalle und p-Werte unverändert (Dezimalpunkt wird zum deutschen Dezimalkomma, sonst keine \
@@ -514,7 +522,36 @@ ohne Studieninhalte). Höchstens 300 Wörter, als Stichpunkte.
 {joined}"""
 
 
-def style_apply_prompt(text: str, profile: str, sample_excerpt: str) -> str:
+# Stilvorgaben, die je Autor abgeschaltet werden können (Angelika 2026-12-31: „Stilprofil je Autor“)
+STYLE_RULES = {
+    "connectors": "Konnektoren und Satzverknüpfungen nach dem Vorbild Decker",
+    "stats_sentence": "Fester Satz zur statistischen Qualität",
+    "labels": "Labels Studie/Ergebnisse/Schlussfolgerungen",
+    "transitions": "Überleitungssätze zwischen den Publikationen",
+    "kurz_block": "Kurznachrichten als eigener Block je Thema",
+    "own_refs": "Rückbezüge auf frühere Manuskripte",
+    "fazit_box": "Fazit für die Praxis als graue Box mit Label",
+    "joint_prefix": "Überschrift „Gemeinsame Würdigung“",
+}
+
+
+def style_apply_prompt(text: str, profile: str, sample_excerpt: str, kurz: bool = False,
+                       off: tuple | list | set = ()) -> str:
+    off = set(off or ())
+    stats_rule = ("Die statistische Würdigung in 2–3 einfachen Sätzen (ausnahmsweise 4, wenn sonst Inhalt verloren "
+                  "ginge), danach genau ein Satz zur Qualität der Studie aus statistischer Sicht (z.B. \"Aus "
+                  "statistischer Sicht ist die Studie gut belastbar, weil …\"); steht ein solcher Satz schon im Text, "
+                  "keinen zweiten hinzufügen. ")
+    if kurz or "stats_sentence" in off:
+        stats_rule = "Keinen eigenen Satz zur statistischen Qualität hinzufügen. "
+    connectors = ("- Sprachstil nach dem Vorbild der Autorin: Jeder Satz knüpft mit Konnektor oder Rückverweis an den "
+                  "vorigen an (\"Hierfür\", \"Hierbei\", \"Zudem\", \"Jedoch\", \"Dennoch\", \"somit\", "
+                  "\"wenngleich\", \"Zugleich\"); ")
+    if "connectors" in off:
+        connectors = "- Sprachstil nach dem Stilprofil oben; keine zusätzlichen Konnektoren einbauen; "
+    kurz_rule = ("- KURZNACHRICHT: höchstens 3 Sätze in einem Absatz, nicht verlängern, keine Sätze teilen, keine "
+                 "neue Bewertung, keine Labels.\n" if kurz else "")
+    split_rule = "" if kurz else " Verschachtelte Sätze in zwei Sätze teilen."
     return f"""Du bist wissenschaftliche Redakteurin. Passe den folgenden deutschen Text einer \
 Studienbesprechung an den persönlichen Schreibstil der Autorin bzw. des Autors an.
 
@@ -534,24 +571,23 @@ bleiben exakt erhalten.
 - Absatzstruktur und Labels am Absatzanfang (z.B. "Studie:", "Ergebnisse:", "Schlussfolgerung der \
 Autoren:", "Kommentar:", "Fazit für die Praxis:") bleiben unverändert erhalten; eine Zeile pro Absatz.
 - Länge ungefähr gleich (±10 %).
-- Kurze, klare Sätze (möglichst höchstens 20–25 Wörter), keine Schachtelsätze, auch wenn die \
-Beispieltexte längere Sätze haben. Verschachtelte Sätze in zwei Sätze teilen.
+{kurz_rule}- Kurze, klare Sätze (möglichst höchstens 20–25 Wörter), keine Schachtelsätze, auch wenn die \
+Beispieltexte längere Sätze haben.{split_rule}
 - Methodik und Statistik verständlich: in der Medizin geläufige Begriffe (Signifikanz, Randomisierung, \
 Verblindung, Intention-to-treat, Konfidenzintervall, Placebo, Regression zur Mitte) NICHT erklären; nur \
 selten verwendete Begriffe (z.B. Impräzision, Entblindung, Kovariatenadjustierung) kurz im Halbsatz \
 erklären oder in einfache Worte fassen; bei jeder Limitation sagen, was sie für das Ergebnis bedeutet (in welche \
 Richtung sie es verschieben würde); Stichwortketten nach einem Doppelpunkt in flüssige Sätze auflösen. \
-Die statistische Würdigung in 2–3 einfachen Sätzen (ausnahmsweise 4, wenn sonst Inhalt verloren \
-ginge), danach genau ein Satz zur Qualität der Studie \
-aus statistischer Sicht (z.B. "Aus statistischer Sicht ist die Studie gut belastbar, weil …"). Keine \
-Metabemerkungen über die Quelle ("im Abstract nicht angegeben"). Schlussfolgerung der Autoren und Fazit im Indikativ, ohne Konjunktivketten; keine angehängten \
+{stats_rule}Keine \
+Metabemerkungen über die Quelle ("im Abstract nicht angegeben", "konnte nicht überprüft werden") und keine \
+neuen Aussagen zu Zulassung, Deutschland oder Aufklärung. Wird etwas als überschätzt oder überhöht bezeichnet, \
+sagen, was gemeint ist. Schlussfolgerung der Autoren und Fazit im Indikativ, ohne Konjunktivketten; keine angehängten \
 Satzfragmente (Ausnahme: das Fazit für die Praxis darf knappe Nominalsätze enthalten, z.B. \
 "Hochwertige Studie, klares Ergebnis."; es bleibt kurz, nicht verlängern). Nicht gendern (generisches Maskulinum, keine Sternchen oder Doppelnennungen). \
 Einleitungssatz bei Originalstudien mit bestimmtem Artikel ("In dieser Studie …"), bei Metaanalysen und \
 Reviews abwechseln. Grammatik prüfen (Subjekt-Verb-Kongruenz, z.B. "Erwachsene, die … ansprachen"). \
 Dabei nichts weglassen und keine neue Bewertung hinzufügen.
-- Sprachstil nach dem Vorbild der Autorin: Jeder Satz knüpft mit Konnektor oder Rückverweis an den \
-vorigen an ("Hierfür", "Hierbei", "Zudem", "Jedoch", "Dennoch", "somit", "wenngleich", "Zugleich"); \
+{connectors}\
 Gleichgerichtetes bündeln ("sowohl … als auch"). Sätze bis 30 Wörter sind erlaubt, wenn sie einen \
 Gedanken tragen; keine Schachtelsätze. Die Studie konkret benennen (Akronym, Land, Phase, Design: \
 "die spanische COLONPREV-Studie" statt "in einer Studie"). Verben abwechseln ("befasste sich mit", \

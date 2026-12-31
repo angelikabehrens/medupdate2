@@ -86,7 +86,7 @@ def is_shaded(p) -> bool:
     return ppr is not None and ppr.find(qn("w:shd")) is not None
 
 
-def render_line_with_bold_label(doc: Document, line: str, in_box: bool = False) -> bool:
+def render_line_with_bold_label(doc: Document, line: str, in_box: bool = False, boxes: bool = True) -> bool:
     """Fügt eine Zeile der Schritt-7-Kürzung ein und unterstreicht ein bekanntes Label
     (z.B. 'Studie:') am Zeilenanfang, falls vorhanden – der Rest der Zeile bleibt normal
     formatiert. „Kommentar:“ und „Fazit für die Praxis:“ werden fett gesetzt und der Absatz grau
@@ -116,7 +116,7 @@ def render_line_with_bold_label(doc: Document, line: str, in_box: bool = False) 
         p.add_run(rest)
     else:
         p.add_run(clean_line)
-    if box:
+    if box and boxes:
         shade_paragraph(p)
     return box
 

@@ -95,6 +95,12 @@ CUSTOM_INSTRUCTIONS = [
     "Do not weaken or strengthen hedging; do not turn associations into causal statements.",
     "Use a factual, academic style as in a German continuing medical education handbook; no first person "
     "except where the source uses 'we'.",
+    # 2026-12-31 (Auswertung Espinola-Klein): feste deutsche Fachbegriffe
+    "Translate 'peripheral artery disease (PAD)' as 'periphere arterielle Verschlusskrankheit (pAVK)' and "
+    "'PAD' as 'pAVK', except inside study names (VOYAGER PAD); 'major amputation' as 'Majoramputation'.",
+    "Translate 'intermittent claudication' as 'Claudicatio intermittens', 'supervised exercise' as "
+    "'supervidiertes Training', 'composite endpoint' as 'kombinierter Endpunkt', 'propensity score' as "
+    "'Propensity-Score', 'lipoprotein apheresis' as 'Lipoproteinapherese'.",
 ]
 
 

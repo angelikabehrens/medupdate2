@@ -255,17 +255,21 @@ def style_profile(llm: LLM, samples: list[str]) -> str:
                     effort="medium")
 
 
-def apply_style(llm: LLM, text: str, profile: str, sample_excerpt: str) -> tuple[str, bool]:
+def apply_style(llm: LLM, text: str, profile: str, sample_excerpt: str, kurz: bool = False,
+                off=()) -> tuple[str, bool]:
     """Gibt (Text, angewendet) zurück. Die Stilfassung wird verworfen, wenn sich Zahlen oder
-    Klammerverweise geändert haben oder die Länge stark abweicht – dann bleibt das Original."""
+    Klammerverweise geändert haben oder die Länge stark abweicht – dann bleibt das Original.
+    Kurznachrichten (2026-12-31): höchstens 3 Sätze und nicht länger als das Original (+10 %)."""
     try:
-        out = llm.text(P.style_apply_prompt(text, profile, sample_excerpt[:2500]), model=MODEL_MAIN,
-                       max_tokens=8000, effort="medium")
+        out = llm.text(P.style_apply_prompt(text, profile, sample_excerpt[:2500], kurz=kurz, off=off),
+                       model=MODEL_MAIN, max_tokens=8000, effort="medium")
     except Exception:
         return text, False
     if not out or _numbers(out) != _numbers(text):
         return text, False
     if not (0.8 * len(text) <= len(out) <= 1.25 * len(text) + 40):
+        return text, False
+    if kurz and (len(out) > 1.1 * len(text) + 20 or count_sentences(out) > max(3, count_sentences(text))):
         return text, False
     return out, True
 

@@ -267,12 +267,15 @@ Beurteile die praktische Bedeutung der Ergebnisse.
 Prüfe:
 
 * Für welche Patientengruppe sind die Ergebnisse relevant?
-* Sind die Studienteilnehmer mit typischen Patienten im klinischen Alltag in Deutschland vergleichbar (z. B. Prävalenz, Versorgungsstruktur)?
+* Sind die Studienteilnehmer mit typischen Patienten im klinischen Alltag in Deutschland vergleichbar (z. B. Prävalenz, Versorgungsstruktur)? \
+Nur ansprechen, wenn es einen konkreten, belegbaren Unterschied gibt; sonst weglassen.
 * Ist die Intervention bzw. Exposition im klinischen Alltag realistisch?
 * Liegt die in der Studie untersuchte Dosierung, Behandlungsdauer, Kombination oder Anwendungsform \
 außerhalb der zugelassenen Indikation (Off-Label-Use)? Falls ja, benenne dies ausdrücklich und getrennt \
 von der allgemeinen Sicherheits- und Evidenzbewertung, da Off-Label-Use eigene Konsequenzen hat \
-(Aufklärungspflicht gegenüber Patientinnen und Patienten, Haftungsfragen, Erstattungsfähigkeit).
+(Aufklärungspflicht gegenüber Patientinnen und Patienten, Haftungsfragen, Erstattungsfähigkeit). \
+Nur aufgrund belegter Zulassungsangaben; ist der Zulassungsstatus unklar, nichts dazu schreiben (keine \
+Vermutungen, kein "konnte nicht überprüft werden").
 * Ist der beobachtete Effekt groß genug, um eine klinische Entscheidung zu beeinflussen?
 * Welche Risiken oder Nebenwirkungen sind relevant? Berichte dabei, sofern in der Publikation \
 angegeben, IMMER auch die Gesamtrate schwerer unerwünschter Ereignisse bzw. Ereignisse vom Grad ≥3 \
@@ -904,6 +907,11 @@ ist das Ergebnis nur eingeschränkt belastbar, da …". Keine Metabemerkungen ü
 ("im Abstract nicht angegeben", "die Rezensentin berechnete"), keine Formulierungen wie "in nicht \
 bestimmbarer Richtung". Abkürzungen beim ersten Auftreten ausschreiben, Zahlen im Format \
 "OR = 1,17; 95%-KI: 1,07–1,28" und Veränderungen als "von X auf Y".
+- Nur belegte Aussagen (2026-12-31): Zulassungsstatus, Off-Label-Use, Übertragbarkeit auf Deutschland und \
+Aufklärungspflichten nur erwähnen, wenn Studie, Leitlinie oder Websuche dazu etwas Konkretes sagen; sonst \
+weglassen. Keine Sätze darüber, was nicht überprüft werden konnte, und keine Vermutungen über den Studienablauf \
+("wurde wahrscheinlich erst später hinzugefügt"). Wird ein Effekt als überschätzt, überhöht oder unterschätzt \
+bezeichnet, immer sagen, welcher Effekt oder Wert gemeint ist und wodurch.
 - Schlussfolgerung der Autoren im Indikativ und in höchstens zwei Sätzen, keine Konjunktivketten \
 ("sei … erfordere … seien"), z.B. "Die Autoren folgern: DL verbessert beide Gruppen, schlägt erfahrene \
 Untersucher aber nicht."

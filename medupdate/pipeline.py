@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 
 from . import deepl
+from . import textfix
 from . import appraisal as A
 from . import guidelines as G
 from . import highlights as HL
@@ -2197,6 +2198,14 @@ def apply_selection_package(proj: dict, data, allow_other: bool = False) -> dict
         tid = g.get("topic_id") if g.get("topic_id") in proj["topics"] else ""
         proj["guideline_uploads"][name] = {"topic_id": tid, "text": extract_text(name, blob)}
         report["guidelines"] += 1
+    # 2026-12-31: Auswahl der Autoren festhalten, damit das Prüfprotokoll fehlende Arbeiten benennen kann
+    proj["author_checked"] = {
+        "pmids": [p for t in pkg_topics for it in t.get("items", []) if it.get("checked")
+                  and it.get("kind") != "extra" and (it.get("id") in proj["records"] or it.get("id") in proj["pubs"])
+                  for p in [it.get("id")]],
+        "files": [n for n in uploads],
+        "by": meta.get("edited_by", ""),
+    }
     proj["reassigned_for"] = None
     proj["check_ok"] = False
     bump_selection(proj)
@@ -2570,6 +2579,7 @@ def _preview_tiers(llm: LLM, proj: dict, pairs: list[tuple[str, str]], log, join
 
 def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
     email = proj["email"]
+    options = apply_style_off(proj, options)
     # Ein älteres Manuskript (z.B. aus einem geladenen Zwischenstand) darf nach einem Abbruch nicht als
     # Ergebnis dieses Laufs heruntergeladen werden.
     for k in ("manuskript_DE", "manuskript_EN", "rohfassung_DE", "rohfassung_EN", "pruefprotokoll", "befunde",
@@ -2823,8 +2833,11 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
         todo = [(p, p) for p, _ in ready if proj["pubs"][p].get("short_de") and "styled_de" not in proj["pubs"][p]]
         excerpt = samples[0][1000:3500]
 
+        style_off = tuple(sorted(proj.get("style_off") or ()))
+
         def styl(p):
-            return A.apply_style(llm, proj["pubs"][p]["short_de"], proj["style_profile"], excerpt)
+            return A.apply_style(llm, proj["pubs"][p]["short_de"], proj["style_profile"], excerpt,
+                                 kurz=proj.get("tiers", {}).get(p) == "Kurznachricht", off=style_off)
 
         log("Stilanpassung…")
         for p, res in _parallel(todo, styl, log, "Stilanpassung").items():
@@ -2904,6 +2917,9 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
     hl_year = int(options.get("highlights_year") or HL.default_year(template))
     hl_shared: dict = {}
     hl_quality = _highlight_quality(proj, ready) if hl_on else {}
+    tf_stats: dict = {}
+    proj["textfix_stats"] = tf_stats
+    style_off_set = set(proj.get("style_off") or ())
     for lang in ("Deutsch", "Englisch"):
         blocks = []
         key_refs = []  # Hauptquellen der ausführlich gewürdigten Publikationen: fett im Literaturverzeichnis
@@ -2938,7 +2954,12 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
                     block = next(b for b in sub_blocks if p in b["_ids"])
                 d, rec = proj["pubs"][p], proj["records"].get(p, {})
                 if lang == "Deutsch":
-                    text = deepl.fix_labels(d.get("styled_de") or d.get("short_de") or d["short_en"])
+                    text, tf = german_text(proj, p)
+                    for k_, v_ in tf.items():
+                        tf_stats[k_] = tf_stats.get(k_, 0) + (v_ if isinstance(v_, int) else 0)
+                        if k_ == "kurz_long" and v_:
+                            tf_stats.setdefault("kurz_long_titles", []).append(
+                                proj["records"].get(p, {}).get("title", p)[:70])
                     abstract = d.get("abstract_de")
                 else:
                     text = d["short_en"]
@@ -2953,13 +2974,16 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
                 if proj["tiers"].get(p) in LONG_TIERS:
                     key_refs.extend(lit[: max(1, len(members))])
                 lines = [_strip_stray_label(l) for l in text.split("\n") if l.strip()]
+                if "labels" in style_off_set:
+                    lines = [strip_abstract_label(l) for l in lines]
                 if (transitions.get(p) or {}).get(lk) and proj["tiers"].get(p) != "Kurznachricht":
                     lines = prepend_transition(lines, transitions[p][lk])
                 block["pubs"].append({"title": rec.get("title", p), "rec": rec, "abstract": abstract,
                                       "recs": [proj["records"].get(m, {}) for m in members],
                                       "lines": lines,
                                       "literature": lit,
-                                      "kurz": proj["tiers"].get(p) == "Kurznachricht",
+                                      "kurz": proj["tiers"].get(p) == "Kurznachricht"
+                                              and "kurz_block" not in style_off_set,
                                       "figure": None})
             if sub_blocks is not None:
                 for b in sub_blocks:
@@ -2967,7 +2991,7 @@ def run_manuscript(llm: LLM, proj: dict, log, options: dict) -> None:
                     blocks.append(b)
             else:
                 blocks.append(block)
-        raw = build_docx(tr(title), blocks, lang)
+        raw = build_docx(tr(title), blocks, lang, style_off=style_off_set)
         key = "DE" if lang == "Deutsch" else "EN"
         try:
             befunde, final = run_formal_check(raw, llm if lang == "Deutsch" else None, template, rules, formatter,
@@ -3040,6 +3064,123 @@ def _strip_stray_label(line: str) -> str:
     return _STRAY_LABEL.sub("", line)
 
 
+_ABSTRACT_LABEL_PREFIX = re.compile(r"^\s*\**\s*(?:Studie|Ergebnisse|Schlussfolgerungen?|Schlussfolgerung der Autoren|"
+                                    r"Study|Results|Authors'? Conclusions?)\s*:\s*\**\s*", re.I)
+
+
+def strip_abstract_label(line: str) -> str:
+    """Stilprofil ohne Labels (2026-12-31): „Studie:“, „Ergebnisse:“, „Schlussfolgerungen:“ entfallen;
+    Kommentar und Fazit behalten ihr Label."""
+    return _ABSTRACT_LABEL_PREFIX.sub("", line, count=1)
+
+
+def set_style_off(proj: dict, keys) -> bool:
+    """Stilprofil je Autor (Angelika 2026-12-31): abgeschaltete Stilvorgaben speichern. Betrifft die Änderung
+    die KI-Stilanpassung (Konnektoren, Statistiksatz), wird diese beim nächsten Lauf neu gemacht. Gibt zurück,
+    ob sich etwas geändert hat."""
+    new = sorted(k for k in set(keys or ()) if k in P.STYLE_RULES)
+    old = sorted(proj.get("style_off") or [])
+    if new == old:
+        return False
+    proj["style_off"] = new
+    if {"connectors", "stats_sentence"} & (set(new) ^ set(old)):
+        for d in proj.get("pubs", {}).values():
+            for k in ("styled_de", "style_ok"):
+                d.pop(k, None)
+    return True
+
+
+def apply_style_off(proj: dict, options: dict) -> dict:
+    off = set(proj.get("style_off") or ())
+    opts = dict(options)
+    if "transitions" in off:
+        opts["transitions"] = False
+    if "own_refs" in off:
+        opts["own_refs"] = False
+    if "kurz_block" in off:
+        opts["topic_comment"] = False
+    return opts
+
+
+def german_text(proj: dict, p: str) -> tuple[str, dict]:
+    """Deutscher Würdigungstext für das Manuskript nach den kostenlosen Textregeln (2026-12-31, Auswertung
+    Espinola-Klein): Fachbegriffe vereinheitlichen, Metasätze und doppelte Statistiksätze entfernen. Bei
+    Kurznachrichten gilt die Grenze von 3 Sätzen: Hat die Stilanpassung den Text verlängert, wird die
+    unangepasste Übersetzung genommen, sofern sie kürzer ist."""
+    d = proj["pubs"][p]
+    text = deepl.fix_labels(d.get("styled_de") or d.get("short_de") or d["short_en"])
+    info: dict = {}
+    if proj.get("tiers", {}).get(p) == "Kurznachricht" and textfix.kurz_too_long(text):
+        alt = deepl.fix_labels(d.get("short_de") or "")
+        if alt and len(alt) < len(text):
+            text = alt
+            info["kurz_fallback"] = 1
+        if textfix.kurz_too_long(text):
+            info["kurz_long"] = 1
+    text, counts = textfix.clean_de(text, group=bool(d.get("group")))
+    info.update(counts)
+    return text, info
+
+
+def author_selection_findings(proj: dict, ready: list) -> list[dict]:
+    """Prüft, ob jede von den Autoren angehakte Arbeit im Manuskript steht (Auswertung Espinola-Klein 2026-12-31),
+    und nennt sonst den Grund."""
+    ac = proj.get("author_checked") or {}
+    wanted = list(ac.get("pmids") or [])
+    for n in ac.get("files") or []:
+        pm = ((proj.get("uploads") or {}).get(n) or {}).get("pmid")
+        if pm:
+            wanted.append(pm)
+    if not wanted:
+        return []
+    present = set()
+    for p, _ in ready:
+        present.add(p)
+        present.update(proj["pubs"].get(p, {}).get("group") or [])
+    dropped = {e["id"]: e.get("reason", "") for e in proj.get("limit_dropped") or []}
+    missing = []
+    for p in dict.fromkeys(wanted):
+        if p in present:
+            continue
+        d = proj["pubs"].get(p, {})
+        if p in dropped:
+            why = f"wegen der Vorgaben entfernt ({dropped[p]})"
+        elif d.get("deselected"):
+            why = "abgewählt"
+        elif not d.get("short_en"):
+            why = "keine Würdigung entstanden (Fehler oder Abbruch)"
+        else:
+            why = "nicht im Manuskript"
+        missing.append(f"{proj['records'].get(p, {}).get('title', p)[:70]} – {why}")
+    names = [n for n in ac.get("files") or [] if not ((proj.get("uploads") or {}).get(n) or {}).get("pmid")]
+    missing += [f"{n} – hochgeladene Datei nicht identifiziert" for n in names]
+    return [{"punkt": "Auswahl der Autoren vollständig im Manuskript", "status": "⚠️" if missing else "✅",
+             "begruendung": ("Fehlt: " + "; ".join(missing[:15])) if missing else
+             f"Alle {len(set(wanted)) + len(names)} von den Autoren gewählten Arbeiten sind enthalten."}]
+
+
+def _textfix_findings(proj: dict) -> list[dict]:
+    st = proj.get("textfix_stats") or {}
+    out = []
+    parts = []
+    if st.get("terms"):
+        parts.append(f"Fachbegriffe in {st['terms']} Würdigung(en) vereinheitlicht (z. B. Majoramputation, pAVK, "
+                     "Claudicatio intermittens)")
+    if st.get("meta"):
+        parts.append(f"{st['meta']} Metasatz/-sätze bzw. unbelegte Vermutungen entfernt")
+    if st.get("stats"):
+        parts.append(f"{st['stats']} doppelte(r) Satz/Sätze zur statistischen Qualität entfernt")
+    if st.get("kurz_fallback"):
+        parts.append(f"{st['kurz_fallback']} Kurznachricht(en) ohne die verlängernde Stilanpassung übernommen")
+    if parts:
+        out.append({"punkt": "Textbereinigung (kostenlos, nach der Übersetzung)", "status": "✅",
+                    "begruendung": "; ".join(parts) + "."})
+    if st.get("kurz_long"):
+        out.append({"punkt": "Kurznachrichten länger als 3 Sätze", "status": "⚠️",
+                    "begruendung": "Bitte kürzen: " + "; ".join(st.get("kurz_long_titles", [])[:12])})
+    return out
+
+
 def _pipeline_findings(proj: dict, ready: list) -> list[dict]:
     """Zusätzliche Hinweise für das Prüfprotokoll: fehlende Volltexte, Leitlinien, Stilanpassung, Fehler."""
     out = []
@@ -3080,6 +3221,8 @@ def _pipeline_findings(proj: dict, ready: list) -> list[dict]:
                     "begruendung": f"{len(styled) - len(bad)} von {len(styled)} Publikationen angepasst." +
                     (" Bei den übrigen wurde die Anpassung verworfen, weil sich Zahlen oder Umfang verändert "
                      "hätten." if bad else "")})
+    out.extend(_textfix_findings(proj))
+    out.extend(author_selection_findings(proj, ready))
     if proj["errors"]:
         out.append({"punkt": "Fehler während der Erstellung", "status": "⚠️",
                     "begruendung": "; ".join(f"{e['where']}: {e['error'][:120]}" for e in proj["errors"][-10:])})

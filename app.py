@@ -1094,6 +1094,20 @@ if any("recommended" in t for t in proj["topics"].values()):
     if not ready:
         st.info("Bitte zuerst „🧩 Hochladen und Themenzuordnung prüfen“ ausführen (auch wenn keine PDFs "
                 "hochzuladen sind). Danach wird „Manuskript erstellen“ freigegeben.")
+    # Stilprofil je Autor (Angelika 2026-12-31): Hausvorgaben bleiben Standard, einzelne lassen sich abschalten
+    with st.expander("🖋️ Stilprofil dieser Autorin / dieses Autors", expanded=bool(proj.get("style_off"))):
+        st.caption("Alle Vorgaben sind standardmäßig an. Abgeschaltet wird nur für dieses Kapitel. Konnektoren und "
+                   "Statistiksatz wirken über die Stilanpassung: Eine Änderung daran passt die Texte beim nächsten "
+                   "Lauf neu an (KI-Kosten wie bei der Stilanpassung). Alles andere wirkt ohne Kosten beim "
+                   "Zusammenbau des Manuskripts.")
+        cur_off = set(proj.get("style_off") or ())
+        sc = st.columns(2)
+        new_off = set()
+        for i, (k, label) in enumerate(pipeline.P.STYLE_RULES.items()):
+            if not sc[i % 2].checkbox(label, value=k not in cur_off, key=f"style_rule_{k}"):
+                new_off.add(k)
+        if pipeline.set_style_off(proj, new_off):
+            st.caption("Gespeichert.")
     with st.form("step2_write"):
         o2, o3 = st.columns(2)
         opt_trans = o2.checkbox("Überleitungen zwischen den Studien", value=True,

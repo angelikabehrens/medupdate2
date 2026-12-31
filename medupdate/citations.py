@@ -593,14 +593,70 @@ def _ref_key(entry: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", entry[:120].lower())
 
 
-def dedupe_global_references(doc: Document) -> int:
+_AUTHOR_SEG_RE = re.compile(r"^[\w'’\- ]+ [A-ZÄÖÜ]{1,3}(?:,|$| et al)")
+_TITLE_PREFIX_RE = re.compile(r"^(?:editor'?s choice|research letter|original article)\s*[-–:]\s*", re.I)
+
+# Sekundärquellen (Nachrichtenportale, Pressemeldungen), die nicht ins Literaturverzeichnis gehören
+# (Auswertung Espinola-Klein 2026-12-31: Medscape, TML, MedCentral, ACC News)
+SECONDARY_SOURCE_RE = re.compile(
+    r"medscape|medcentral|medpage\s*today|healio|tctmd|\bTML\.|ACC News|News Story|acc\.org/latest|"
+    r"press release|pressemitteilung|cardiovascular business|fiercebiotech|fiercepharma|reuters|"
+    r"\bmedical xpress\b|sciencedaily|aerzteblatt\.de/nachrichten|medical tribune|\bdocCheck\b|"
+    r"univadis|praxisvita|ärzte zeitung|aerztezeitung", re.I)
+
+
+def ref_title(entry: str) -> str:
+    """Titel eines Literatureintrags (heuristisch: längster Abschnitt, der keine Autorenliste ist)."""
+    e = re.sub(r"\s*(?:doi:|https?://|PMID).*$", "", entry.strip(), flags=re.I)
+    segs = [x.strip() for x in re.split(r"[.?]\s+(?=[A-Z0-9ÄÖÜ„\"'])", e) if x.strip()]
+    cands = [x for x in segs if not _AUTHOR_SEG_RE.match(x)
+             and not re.match(r"^(?:19|20)\d{2}\s*(?:[;:(.]|$)", x) and len(x.split()) >= 3]
+    if not cands:
+        return ""
+    t = max(cands, key=len)
+    return _TITLE_PREFIX_RE.sub("", t).strip()
+
+
+def title_key(entry: str) -> str:
+    t = re.sub(r"[^a-z0-9]+", "", ref_title(entry).lower())
+    return t if len(t) >= 30 else ""
+
+
+def _completeness(entry: str) -> int:
+    score = 0
+    if _ID_RE.search(entry):
+        score += 1000
+    if re.search(r"\d+\s*(?:\(\d+\))?\s*:\s*[eE]?\d+", entry):
+        score += 300  # Band:Seiten
+    if re.search(r"\b(?:19|20)\d{2}\b", entry):
+        score += 100
+    if _AUTHOR_SEG_RE.match(entry.strip()):
+        score += 50
+    if SECONDARY_SOURCE_RE.search(entry):
+        score -= 500
+    return score + min(len(entry), 400) // 10
+
+
+def is_secondary_source(entry: str) -> bool:
+    return bool(SECONDARY_SOURCE_RE.search(entry)) and not _ID_RE.search(entry)
+
+
+def dedupe_global_references(doc: Document, drop_secondary: bool = False, info: dict | None = None) -> int:
     """Neu in medupdate 2: Nach der Zusammenführung kann dieselbe Quelle mehrfach in der globalen
     Liste stehen (z.B. eine Leitlinie, die in zwei Themen zitiert wird). Doppelte Einträge werden
     zusammengelegt, alle Verweise umgeleitet und die Liste in Reihenfolge des ersten Auftretens neu
-    nummeriert. Gibt die Anzahl entfernter Duplikate zurück."""
+    nummeriert. Gibt die Anzahl entfernter Duplikate zurück.
+
+    2026-12-31: Dubletten auch über den Titel erkannt (andere Autorenschreibweise, Studiengruppe statt
+    Autoren); behalten wird der vollständigste Eintrag. drop_secondary=True entfernt Nachrichtenportale und
+    Pressemeldungen samt Verweisen (nicht, wenn sie die Hauptquelle einer Würdigung sind). info erhält
+    "map" (alte → neue Nummer) und "dropped" (entfernte Sekundärquellen)."""
     paragraphs = list(doc.paragraphs)
     lit_idx = next((i for i, p in enumerate(paragraphs) if p.style.name == "Heading 1"
                     and _LIT_HEADING_RE.match(p.text.strip())), None)
+    if info is not None:
+        info.setdefault("map", {})
+        info.setdefault("dropped", [])
     if lit_idx is None:
         return 0
     entries: dict[int, str] = {}
@@ -610,25 +666,53 @@ def dedupe_global_references(doc: Document) -> int:
         if m:
             entries[int(m.group(1))] = m.group(2)
             entry_paras.append(p)
+    body = [p for p in paragraphs[:lit_idx] if not _ABSTRACT_LABEL_RE.match(p.text.strip())]
+
+    protected: set[int] = set()
+    if drop_secondary:
+        # Hauptquelle einer Würdigung: Zitierzeile direkt unter der Überschrift
+        for i, p in enumerate(paragraphs[:lit_idx]):
+            if p.style.name.startswith("Heading") and i + 1 < lit_idx:
+                for m in _CITE_RE.finditer(paragraphs[i + 1].text):
+                    protected.update(_split_cite_numbers(m.group(1)))
+    dropped = {n for n, e in entries.items() if drop_secondary and n not in protected and is_secondary_source(e)}
+
     canon: dict[int, int] = {}
-    kept: list[tuple[int, str]] = []
+    kept: list[tuple[int, str, str]] = []
     for n in sorted(entries):
+        if n in dropped:
+            continue
         key = _ref_key(entries[n])
+        tkey = title_key(entries[n])
         hit = None
-        for kn, kkey in kept:
+        has_id = bool(_ID_RE.search(entries[n]))
+        for kn, kkey, ktkey in kept:
             if key == kkey or (len(key) > 30 and difflib.SequenceMatcher(None, key, kkey).ratio() > 0.92):
                 hit = kn
                 break
+            # Titelgleichheit nur, wenn nicht zwei verschiedene Kennungen dagegen sprechen und alle Zahlen im Titel
+            # übereinstimmen (2024 vs. 2025 ESC Guidelines sind verschiedene Quellen)
+            if tkey and ktkey and not (has_id and _ID_RE.search(entries[kn])) \
+                    and re.findall(r"\d+", tkey) == re.findall(r"\d+", ktkey) \
+                    and (tkey == ktkey or difflib.SequenceMatcher(None, tkey, ktkey).ratio() > 0.95):
+                hit = kn
+                break
         if hit is None:
-            kept.append((n, key))
+            kept.append((n, key, tkey))
             canon[n] = n
         else:
             canon[n] = hit
-    removed = len(entries) - len(kept)
-    if not removed:
+    removed = len(entries) - len(dropped) - len(kept)
+    if not removed and not dropped:
+        if info is not None:
+            info["map"] = {n: n for n in entries}
         return 0
+    # vollständigsten Text je Gruppe behalten
+    best: dict[int, str] = {}
+    for n, c in canon.items():
+        if c not in best or _completeness(entries[n]) > _completeness(best[c]):
+            best[c] = entries[n]
 
-    body = [p for p in paragraphs[:lit_idx] if not _ABSTRACT_LABEL_RE.match(p.text.strip())]
     order: dict[int, int] = {}
     for p in body:
         for m in _CITE_RE.finditer(p.text):
@@ -639,6 +723,7 @@ def dedupe_global_references(doc: Document) -> int:
                 c = canon.get(x)
                 if c is not None and c not in order:
                     order[c] = len(order) + 1
+    # nie zitierte Einträge bleiben am Ende erhalten (wie bisher nur, wenn sie zitiert sind)
 
     def _sub(m: re.Match) -> str:
         nums = _split_cite_numbers(m.group(1))
@@ -657,12 +742,17 @@ def dedupe_global_references(doc: Document) -> int:
     for p in body:
         for run in p.runs:
             if run.text and _CITE_RE.search(run.text):
-                run.text = _CITE_RE.sub(_sub, run.text)
+                new_text = _CITE_RE.sub(_sub, run.text)
+                new_text = re.sub(r"[ \t]+([.,;:])", r"\1", new_text)
+                run.text = new_text
 
     for p in entry_paras:
         p._element.getparent().remove(p._element)
     for c, new in sorted(order.items(), key=lambda kv: kv[1]):
-        doc.add_paragraph(f"{new}. {entries[c]}")
+        doc.add_paragraph(f"{new}. {best[c]}")
+    if info is not None:
+        info["map"] = {n: order[c] for n, c in canon.items() if c in order}
+        info["dropped"] = [entries[n] for n in sorted(dropped)]
     return removed
 
 

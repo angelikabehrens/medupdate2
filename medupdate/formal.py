@@ -63,10 +63,12 @@ def bold_key_references(doc: Document, bold_refs: list[str]) -> list[int]:
                 and p.text.strip().lower() in ("literatur", "references")), None)
     if lit is None:
         return []
+    from .citations import title_key
+    wanted_titles = {k for k in (title_key(w) for w in wanted) if k}
     nums = []
     for p in paras[lit + 1:]:
         m = re.match(r"^(\d+)\.\s+(.*)$", p.text.strip())
-        if m and " ".join(m.group(2).split()) in wanted:
+        if m and (" ".join(m.group(2).split()) in wanted or (title_key(m.group(2)) or "-") in wanted_titles):
             nums.append(int(m.group(1)))
     return nums
 
@@ -346,6 +348,62 @@ def fix_spelling_and_grammar(doc: Document, llm, cache: dict | None = None) -> i
     return changed
 
 
+_GUIDELINE_RE = re.compile(r"\b(?:[A-Z]{2,}[\w/-]*[- ])?Leitlinien?\b|\bguidelines?\b", re.I)
+
+
+def uncited_guidelines(doc: Document) -> list[str]:
+    """Sätze, die eine konkrete Leitlinie nennen (ESC-Leitlinie, S3-Leitlinie, Leitlinie 2024), aber im ganzen
+    Absatz keinen Literaturverweis haben (Auswertung Espinola-Klein 2026-12-31)."""
+    from .citations import split_sentences
+    out = []
+    for p in doc.paragraphs:
+        name = p.style.name if p.style is not None else ""
+        txt = p.text.strip()
+        if txt.lower() in ("literatur", "references"):
+            break
+        if name.startswith("Heading"):
+            continue
+        if not txt or _CITE_RE.search(txt):
+            continue
+        for sent in split_sentences(txt):
+            m = _GUIDELINE_RE.search(sent)
+            if m and re.search(r"\b(?:ESC|EAS|AHA|ACC|AWMF|S[123]|ESVS|DGA|NICE|ADA|KDIGO|(?:19|20)\d{2})\b", sent):
+                out.append(sent[:110])
+                break
+    return out
+
+
+def shorten_repeated_definitions(doc: Document) -> int:
+    """Jede Abkürzung nur beim ersten Auftreten im Kapitel ausschreiben (Auswertung Espinola-Klein 2026-12-31):
+    Die Würdigungen entstehen einzeln und definieren pAVK, LDL usw. jedes Mal neu. Überschriften, Inhalts-
+    verzeichnis und Literaturliste bleiben unverändert. Arbeitet je Textlauf, damit Labels und Formatierungen
+    erhalten bleiben."""
+    from .textfix import DefinitionTracker
+    tr = DefinitionTracker()
+    started = False
+    for p in doc.paragraphs:
+        name = p.style.name if p.style is not None else ""
+        txt = p.text.strip()
+        if txt.lower() in ("literatur", "references", "abkürzungsverzeichnis", "abbreviations"):
+            break
+        if name.startswith("Heading"):
+            started = True
+            continue
+        if txt.startswith(("Interessenskonflikte", "Interessenkonflikte", "Conflicts of interest")):
+            started = True
+            continue
+        if not started or name.lower().startswith("toc") or txt.startswith(("Abschnitt:", "Section:")):
+            continue
+        if len(txt.split()) <= 15 and not re.search(r"[.!?:)]$", txt):
+            continue  # überschriftenartige Zeile
+        for r in p.runs:
+            if r.text:
+                new = tr.apply(r.text)
+                if new != r.text:
+                    r.text = new
+    return tr.removed
+
+
 def run_formal_check(docx_bytes: bytes, llm, template_bytes: bytes | None = None, rules: dict | None = None,
                      format_references=None, bold_refs: list[str] | None = None,
                      cache: dict | None = None, lang: str = "Deutsch",
@@ -369,10 +427,13 @@ def run_formal_check(docx_bytes: bytes, llm, template_bytes: bytes | None = None
     rules = rules or {}
     doc = Document(io.BytesIO(docx_bytes))
     consolidate_literature_globally(doc)
-    dedupe_global_references(doc)
+    ref_info: dict = {}
+    dedupe_global_references(doc, drop_secondary=True, info=ref_info)
+    dropped_secondary = list(ref_info.get("dropped", []))
     merge_repeated_citations(doc)
     collapse_kurznachrichten(doc)
     bold_nums = bold_key_references(doc, bold_refs or [])
+    info2: dict = {}
     if format_references:
         # Neu in medupdate 2: Literaturverzeichnis nach dem Zitierstil der Hinweise für Autoren
         _paras = list(doc.paragraphs)
@@ -392,7 +453,14 @@ def run_formal_check(docx_bytes: bytes, llm, template_bytes: bytes | None = None
                     p.runs[0].text = f"{num}. {new_text}"
                 else:
                     p.add_run(f"{num}. {new_text}")
+        # Zweiter Durchgang: Dubletten, die erst nach der Formatierung gleich aussehen (Leatherby 8/11)
+        if dedupe_global_references(doc, info=info2):
+            m2 = info2.get("map", {})
+            bold_nums = sorted({m2[n] for n in bold_nums if n in m2})
+    n_dupes_late = len(info2.get("map", {})) - len(set(info2.get("map", {}).values()))
+    guideline_gaps = uncited_guidelines(doc)
     _apply_bold_refs(doc, bold_nums)
+    n_defs_removed = shorten_repeated_definitions(doc) if lang == "Deutsch" else 0
     n_format_fixed = 0 if template_bytes else fix_formatting(doc)
     n_spelling_fixed = fix_spelling_and_grammar(doc, llm, cache.setdefault("spell", {}) if cache is not None else None)
 
@@ -587,6 +655,22 @@ def run_formal_check(docx_bytes: bytes, llm, template_bytes: bytes | None = None
         "begruendung": schrift_begruendung,
     })
 
+    if dropped_secondary or n_dupes_late:
+        parts = []
+        if dropped_secondary:
+            parts.append(f"{len(dropped_secondary)} Sekundärquelle(n) (Nachrichtenportale, Pressemeldungen) samt "
+                         "Verweisen entfernt: " + "; ".join(e[:80] for e in dropped_secondary[:8]))
+        if n_dupes_late:
+            parts.append(f"{n_dupes_late} Dublette(n) nach der Formatierung zusammengelegt")
+        befunde.append({"punkt": "Literaturverzeichnis bereinigt", "status": "✅", "begruendung": ". ".join(parts) + "."})
+    befunde.append({"punkt": "Leitlinien mit Literaturangabe", "status": "⚠️" if guideline_gaps else "✅",
+                    "begruendung": ("Leitlinie genannt, aber ohne Zitat – bitte Quelle ergänzen: "
+                                    + " | ".join(guideline_gaps[:8])) if guideline_gaps else
+                    "Jede genannte Leitlinie ist zitiert."})
+    if n_defs_removed:
+        befunde.append({"punkt": "Abkürzungen nur einmal ausgeschrieben", "status": "✅",
+                        "begruendung": f"{n_defs_removed} wiederholte Ausschreibung(en) im Kapitel durch die "
+                                       "Abkürzung ersetzt (erste Nennung bleibt ausgeschrieben)."})
     befunde.append({
         "punkt": "Rechtschreibung und Grammatik",
         "status": "✅",
